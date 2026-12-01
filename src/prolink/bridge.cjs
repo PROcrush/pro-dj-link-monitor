@@ -1153,7 +1153,7 @@ class BridgeService {
     }
 
     response.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
-    response.end('Not found');
+    response.end('未找到');
   }
 
   broadcastToWebSocketServer(server, payload) {
@@ -1224,7 +1224,7 @@ function createRemoteMonitorHtml() {
           var(--bg);
         background-size: auto, auto, auto, 32px 32px, 32px 32px, auto;
         color: var(--text);
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-family: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
       header {
         position: sticky;
@@ -1336,7 +1336,7 @@ function createRemoteMonitorHtml() {
         font-weight: 800;
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
       }
-      .waveform-select { width: 104px; }
+      .waveform-select { width: 118px; }
       .waveform-view-select { width: 76px; }
       .refresh-button {
         width: auto;
@@ -1475,7 +1475,7 @@ function createRemoteMonitorHtml() {
         animation: livePulse 1s ease-in-out infinite;
       }
       .master-chip {
-        min-width: 76px;
+        min-width: 48px;
         color: #2d2309;
         border: 1px solid rgba(255, 235, 164, 0.98);
         background: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(253, 181, 70, 0.98)), var(--amber);
@@ -1636,7 +1636,7 @@ function createRemoteMonitorHtml() {
       </div>
       <div id="masterWatch" class="master-watch">
         <span>主控状态</span>
-        <strong>等待 MASTER</strong>
+        <strong>等待主控</strong>
       </div>
       <div class="actions">
         <select id="layoutSelect" class="layout-select">
@@ -1646,9 +1646,9 @@ function createRemoteMonitorHtml() {
         </select>
         <select id="waveformModeSelect" class="waveform-select">
           <option value="auto">自动波形</option>
-          <option value="three-band">3Band</option>
-          <option value="rgb">RGB</option>
-          <option value="blue">Blue</option>
+          <option value="three-band">三频段</option>
+          <option value="rgb">彩色</option>
+          <option value="blue">蓝色</option>
         </select>
         <select id="waveformViewSelect" class="waveform-view-select">
           <option value="overview">总览</option>
@@ -1769,8 +1769,8 @@ function createRemoteMonitorHtml() {
           const masterDeck = decks.find((deck) => deck.isMaster);
           const liveDeck = decks.find((deck) => deck.stateClass === 'playing');
           const label = [
-            masterDeck ? 'MASTER D' + masterDeck.id : '等待 MASTER',
-            liveDeck ? 'LIVE D' + liveDeck.id : ''
+            masterDeck ? '主控 台' + masterDeck.id : '等待主控',
+            liveDeck ? '播出 台' + liveDeck.id : ''
           ].filter(Boolean).join(' / ');
           const text = els.masterWatch.querySelector('strong');
           if (text && text.textContent !== label) text.textContent = label;
@@ -1938,15 +1938,15 @@ function createRemoteMonitorHtml() {
 
       function renderDeck(deck, index) {
         const art = deck.artwork?.dataUrl ? '<img class="art" src="' + esc(deck.artwork.dataUrl) + '" alt="" />' : '<span class="art empty"></span>';
-        const cueLabel = deck.cueList ? 'Cue ' + (deck.cueList.hotCueCount || 0) + ' Loop ' + (deck.cueList.loopCount || 0) : '等待Cue';
+        const cueLabel = deck.cueList ? '提示点 ' + (deck.cueList.hotCueCount || 0) + ' 循环 ' + (deck.cueList.loopCount || 0) : '等待提示点';
         const beatGridLabel = deck.beatGrid ? '网格 ' + (deck.beatGrid.beatCount || 0) + '拍' : '等待网格';
         const waveformLabel = deck.waveform ? waveformStyleLabel(deck.waveform) + ' ' + waveformPointLabel(deck.waveform) : dbRequestLabel(deck.dbRequest);
-        const liveBadge = deck.stateClass === 'playing' ? '<b class="live-chip">LIVE</b>' : '';
-        const masterBadge = deck.isMaster ? '<b class="master-chip">MASTER</b>' : '';
+        const liveBadge = deck.stateClass === 'playing' ? '<b class="live-chip">播出</b>' : '';
+        const masterBadge = deck.isMaster ? '<b class="master-chip">主控</b>' : '';
         return '<article class="state-' + esc(deck.stateClass) + (deck.isMaster ? ' master' : '') + '">' +
-          '<div class="deck-top"><div class="deck-identity"><span>DECK ' + esc(deck.id) + '</span>' + liveBadge + '</div><div class="deck-alerts">' + masterBadge + '<strong class="state" title="' + esc(deck.state) + '">' + esc(deck.stateBadge) + '</strong></div></div>' +
+          '<div class="deck-top"><div class="deck-identity"><span>台 ' + esc(deck.id) + '</span>' + liveBadge + '</div><div class="deck-alerts">' + masterBadge + '<strong class="state" title="' + esc(deck.state) + '">' + esc(deck.stateBadge) + '</strong></div></div>' +
           '<div class="track">' + art + '<div class="track-copy"><h2>' + esc(deck.title) + '</h2><p>' + esc(deck.artist || ' ') + '</p></div></div>' +
-          '<div class="bpm"><span>实时BPM</span><strong>' + esc(deck.bpm !== null ? Number(deck.bpm).toFixed(2) : '--.--') + '</strong></div>' +
+          '<div class="bpm"><span>实时节拍</span><strong>' + esc(deck.bpm !== null ? Number(deck.bpm).toFixed(2) : '--.--') + '</strong></div>' +
           '<div class="times">' +
             timeBox('正计时', deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---') +
             timeBox('倒计时', deck.remainingMs !== null ? '-' + formatDuration(deck.remainingMs) : '--:--.---') +
@@ -2127,8 +2127,8 @@ function createRemoteMonitorHtml() {
       }
 
       function drawHotCueMarker(ctx, x, width, height, color, label, isLoop) {
-        const safeLabel = String(label || '').slice(0, 2) || 'H';
-        const badgeText = isLoop ? safeLabel + ' LOOP' : safeLabel;
+        const safeLabel = String(label || '').slice(0, 2) || '热';
+        const badgeText = isLoop ? safeLabel + ' 循环' : safeLabel;
         ctx.save();
         ctx.shadowColor = hexToRgba(color, 0.75);
         ctx.shadowBlur = 8;
@@ -2140,7 +2140,7 @@ function createRemoteMonitorHtml() {
         ctx.stroke();
         ctx.shadowBlur = 0;
         ctx.font = '700 11px system-ui, sans-serif';
-        const badgeWidth = Math.max(isLoop ? 42 : 24, Math.ceil(ctx.measureText(badgeText).width) + 12);
+        const badgeWidth = Math.max(isLoop ? 52 : 24, Math.ceil(ctx.measureText(badgeText).width) + 12);
         const badgeHeight = 18;
         const badgeX = Math.max(3, Math.min(width - badgeWidth - 3, x - Math.round(badgeWidth / 2)));
         ctx.fillStyle = color;
@@ -2172,7 +2172,7 @@ function createRemoteMonitorHtml() {
         ctx.lineTo(x + 6, 11);
         ctx.closePath();
         ctx.fill();
-        const label = isLoop ? 'Loop' : 'Cue';
+        const label = isLoop ? '循环' : '提示';
         ctx.font = '700 10px system-ui, sans-serif';
         ctx.fillText(label, Math.min(width - 30, Math.max(4, x + 7)), 8);
         ctx.restore();
@@ -2270,10 +2270,12 @@ function createRemoteMonitorHtml() {
       }
 
       function waveformStyleLabel(waveform) {
-        if (waveform?.style === 'three-band') return '3Band';
-        if (waveform?.style === 'rgb') return 'RGB';
-        if (waveform?.style === 'blue') return 'Blue';
-        return waveform?.kind || 'wave';
+        if (waveform?.style === 'three-band') return '三频段';
+        if (waveform?.style === 'rgb') return '彩色';
+        if (waveform?.style === 'blue') return '蓝色';
+        if (waveform?.kind === 'big') return '大波形';
+        if (waveform?.kind === 'small') return '小波形';
+        return '波形';
       }
 
       function waveformPointLabel(waveform) {
@@ -2285,7 +2287,7 @@ function createRemoteMonitorHtml() {
 
       function dbRequestLabel(request) {
         if (!request) return '等待波形';
-        if (request.state === 'pending') return request.stage === 'cue' ? '请求Cue' : '请求曲库/波形';
+        if (request.state === 'pending') return request.stage === 'cue' ? '请求提示点' : '请求曲库/波形';
         if (request.state === 'ready') {
           const count = Number(request.waveformCount || 0);
           return count ? '曲库已回填 ' + count + '组波形' : '曲库已回填';

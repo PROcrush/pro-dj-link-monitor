@@ -1514,7 +1514,7 @@ class ProLinkMonitor extends EventEmitter {
       this.errors.push({
         timestamp: new Date().toISOString(),
         port: PORTS.announce,
-        message: 'Virtual CDJ needs a selected IPv4 interface with MAC address.'
+        message: '虚拟 CDJ 需要选择带 MAC 地址的 IPv4 网卡。'
       });
     }
   }
@@ -1843,12 +1843,12 @@ function statusNameZh(value) {
     Looping: '循环中',
     Paused: '暂停',
     Idle: '空闲',
-    'Cue Down': '按下Cue',
+    'Cue Down': '按下提示点',
     'Platter Down': '按下盘面',
     FFWD: '快进',
     FFRV: '快退',
     Hold: '保持',
-    Cued: 'Cue就绪',
+    Cued: '提示点就绪',
     Loading: '载入中',
     Empty: '空',
     Stopped: '停止'

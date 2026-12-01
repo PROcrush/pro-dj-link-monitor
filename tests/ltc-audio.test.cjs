@@ -83,7 +83,7 @@ test('holds playback when canonical timing is unavailable instead of coercing nu
   assert.equal(segmentWrites, 0);
   assert.equal(state.playing, false);
   assert.equal(state.timecode, null);
-  assert.match(state.lastError, /等待有效 Deck 时间/);
+  assert.match(state.lastError, /等待有效播放台时间/);
 });
 
 test('waits for pending audio activation before restoring on stop', async () => {

@@ -27,10 +27,10 @@ test('desktop UI and About panel visibly credit PROcrush', () => {
   const styles = fs.readFileSync(path.join(projectRoot, 'src', 'renderer', 'styles.css'), 'utf8');
   const main = fs.readFileSync(path.join(projectRoot, 'src', 'main.cjs'), 'utf8');
 
-  assert.match(html, /class="brand-credit">Created by PROcrush</);
-  assert.match(html, /<title>PRO DJ LINK Monitor — PROcrush<\/title>/);
+  assert.match(html, /class="brand-credit">由 PROcrush 创建</);
+  assert.match(html, /<title>PRO DJ LINK 监听器 — PROcrush<\/title>/);
   assert.match(styles, /\.brand-credit\s*\{/);
   assert.match(main, /APP_CREATOR = 'PROcrush'/);
   assert.match(main, /setAboutPanelOptions/);
-  assert.match(main, /Created by \$\{APP_CREATOR\}/);
+  assert.match(main, /由 \$\{APP_CREATOR\} 创建/);
 });
