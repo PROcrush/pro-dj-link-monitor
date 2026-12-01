@@ -1,33 +1,22 @@
-# Security policy
+# 安全策略
 
-## Supported code
+英文说明见 [SECURITY.en.md](SECURITY.en.md)。
 
-Security fixes are applied to the current `main` branch. The v1.4.4 binary
-release is an unsigned preview: verify its published SHA-256 checksums and treat
-it as development software until signed releases exist.
+## 支持范围
 
-## Reporting a vulnerability
+安全修复应用到当前 `main` 分支。v1.4.4 二进制是未签名预览版：请核对已公布的 SHA-256 校验值，在出现签名版本之前把它当作开发软件使用。
 
-Use GitHub's **Security → Report a vulnerability** flow. Do not open a public
-issue containing a live packet capture, track metadata, device identifiers,
-network addresses or an exploit. Include the smallest sanitized reproduction
-that still demonstrates the problem.
+## 报告漏洞
 
-## Network threat model
+请使用 GitHub 的 **Security → Report a vulnerability**（安全 → 报告漏洞）。不要在公开 Issue 里附上真实数据包捕获、曲目元数据、设备标识、网络地址或利用方法。请提供仍能复现问题的最小、已清理的示例。
 
-- Raw WebSocket output is loopback-only by default.
-- The Web Console is loopback-only by default. Enabling its LAN switch exposes
-  deck state and diagnostic endpoints to the selected trusted network without
-  account authentication or TLS.
-- Never expose ports 7071 or 7072 through router forwarding, a public Wi-Fi
-  network, a cloud tunnel or an untrusted VLAN.
-- OSC, TCNet and PRO DJ LINK use unauthenticated local-network protocols. Keep
-  DJ and show-control networks segmented from untrusted clients.
+## 网络威胁模型
 
-## Capture and log privacy
+- 原始 WebSocket 输出默认只监听本机。
+- 网页监看默认只监听本机。打开局域网开关后，所选可信网络可以访问播放台状态和诊断接口，没有账号认证，也没有 TLS。
+- 不要通过路由器端口转发、公共 Wi-Fi、云端隧道或不可信 VLAN 暴露 7071 或 7072 端口。
+- OSC、TCNet 和 PRO DJ LINK 都是本地网络上未经认证的协议。请把 DJ 和演出控制网络与不可信客户端隔开。
 
-Packet captures can contain precise timestamps, private IP addresses, device
-models and track metadata. Captures are ignored by Git and must be sanitized
-before they are attached to any issue or pull request. Automatic waveform
-failure logs are privacy-reduced on disk; an explicit diagnostic export may
-contain more detail and must be reviewed before sharing.
+## 捕获与日志隐私
+
+数据包捕获可能包含精确时间、私网 IP、设备型号和曲目元数据。Git 会忽略这些捕获；附到 Issue 或拉取请求之前必须先清理。自动波形失败日志在写入磁盘前会做隐私缩减；用户主动导出的诊断可能包含更多细节，分享前必须人工检查。

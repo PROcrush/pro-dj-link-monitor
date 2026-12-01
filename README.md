@@ -1,117 +1,99 @@
-# PRO DJ LINK Monitor — Unofficial
+# PRO DJ LINK Monitor — 非官方项目
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.en.md) | [简体中文](README.md)
 
 [![CI](https://github.com/PROcrush/pro-dj-link-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/PROcrush/pro-dj-link-monitor/actions/workflows/ci.yml)
 
-An open-source macOS and Windows monitor for DJ playback state, waveforms and
-timecode-oriented VJ workflows on PRO DJ LINK networks.
+一款面向 macOS 和 Windows 的开源 PRO DJ LINK 监听器，用于监看 DJ
+播放状态、波形，并为时间码导向的 VJ 工作流提供桥接。
 
-> This is an independent, unofficial interoperability project. It is not
-> affiliated with, endorsed by, sponsored by, licensed by or certified by
-> AlphaTheta Corporation, Pioneer Corporation/Pioneer DJ, TC Supply or
-> Resolume B.V.
+> 这是一个独立、非官方的互操作项目，与 AlphaTheta Corporation、Pioneer
+> Corporation/Pioneer DJ、TC Supply 或 Resolume B.V. 无隶属、认可、赞助、
+> 授权或认证关系。
 
-The project is source-first. Unsigned preview binaries are available from the
-[v1.4.4 prerelease](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4);
-signed and notarized binaries have not been released yet.
+本项目以源代码为主。可以从
+[v1.4.4 预发布版](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4)
+下载未签名安装包；目前尚未发布经过签名和公证的二进制文件。
 
-## Downloads
+## 下载
 
-| Platform | Package | Architecture |
+| 平台 | 安装包 | 架构 |
 | --- | --- | --- |
-| macOS | DMG or ZIP | Apple Silicon (`arm64`) |
-| Windows | NSIS installer or portable EXE | x64 |
+| macOS | DMG 或 ZIP | Apple Silicon（`arm64`） |
+| Windows | NSIS 安装版或便携版 EXE | x64 |
 
-The v1.4.4 files are an **unsigned preview release**. macOS Gatekeeper and
-Windows SmartScreen may show an unidentified-publisher warning. Verify the
-download against the release's `SHA256SUMS.txt` before opening it. Intel macOS
-and Windows ARM64 packages are not part of this release.
+v1.4.4 是**未签名预发布版**。macOS Gatekeeper 或 Windows SmartScreen
+可能提示“未知开发者/发布者”。打开前请使用 Release 中的 `SHA256SUMS.txt`
+核对文件。当前版本不包含 Intel Mac 和 Windows ARM64 安装包。
 
-> **Compatibility notice:** CDJ-3000X and CDJ-1500X have not been tested with
-> this project, so compatibility is currently unknown. While the monitor is
-> active, models earlier than CDJ-3000 are strictly limited to three physical
-> CDJs; CDJ-3000 and later generations can use up to five physical CDJs.
+> **兼容性提示：**CDJ-3000X、CDJ-1500X 目前均未进行实机测试，是否兼容尚不明确。
+> 运行监听器时，CDJ-3000 以下机型严格限制最多连接 3 台实体 CDJ；CDJ-3000 以及更新一代
+> 机型最多可以连接 5 台实体 CDJ。
 
-## What it does
+## 主要功能
 
-- Monitors PRO DJ LINK device announcements, beat/status packets and DBServer
-  metadata visible on the selected local network.
-- Displays up to four decks with title, artist, BPM, playback state, timing,
-  artwork, waveform, beat grid and cue information when available.
-- Publishes canonical deck state through local WebSocket and optional OSC.
-- Provides a trusted-LAN web viewer when the user explicitly enables it.
-- Supports Resolume-oriented BPM/downbeat output and experimental TCNet
-  capture/research workflows.
-- Generates continuous LTC audio. Windows uses a native WASAPI helper for a
-  selected render endpoint such as VB-CABLE; macOS can use an installed
-  virtual-audio device.
+- 监听所选本地网络上的 PRO DJ LINK 设备广播、节拍/状态包和 DBServer 元数据。
+- 最多显示四个 Deck；数据可用时可显示曲名、艺人、BPM、播放状态、时间、封面、
+  波形、Beat Grid 和 Cue。
+- 通过本机 WebSocket 发布统一 Deck 状态，并可选择输出 OSC。
+- 用户明确开启后，可提供可信局域网 Web 监看页面。
+- 支持面向 Resolume 的 BPM/Downbeat 输出，以及实验性的 TCNet 捕获与研究工作流。
+- 生成连续 LTC 音频。Windows 使用原生 WASAPI 辅助程序输出到 VB-CABLE 等端点；
+  macOS 可使用已安装的虚拟声卡。
 
-Missing or stale timing remains unavailable. The application never converts a
-missing timing source into a false `00:00:00:00` value.
+当时间来源缺失或过期时，时间信息会保持不可用，不会伪造 `00:00:00:00`。
 
-## Safety model
+## 安全边界
 
-The monitor does **not** send CDJ load, play, pause, master, sync or track
-control commands.
+监听器**不会**向 CDJ 发送加载曲目、播放、暂停、Master、Sync 或轨道控制命令。
 
-The application is not completely silent on the network:
+应用并非完全不发送网络数据：
 
-- Its Virtual CDJ compatibility probe announces a local presence so compatible
-  players can return metadata and waveform data.
-- Optional OSC, Arena, TCNet and LTC outputs transmit only when enabled.
-- Raw TCNet capture records observed packets for diagnostics.
+- Virtual CDJ 兼容探测会在本地网络声明一个逻辑身份，使兼容播放器能够返回元数据和波形。
+- OSC、Arena、TCNet 和 LTC 输出只有在用户启用后才会发送。
+- 原始 TCNet 捕获会记录监听到的数据包，用于诊断。
 
-Use it on an isolated, trusted DJ/show-control network and test changes away
-from a live production first.
+请在隔离且可信的 DJ/Show Control 网络中使用，并在正式演出之外先测试所有改动。
 
-## Quick start
+## 快速开始
 
-1. Connect the computer and CDJ/DJM equipment to the same wired LAN switch.
-2. Install dependencies and start the application:
+1. 把电脑、CDJ/DJM 连接到同一个有线局域网交换机。
+2. 安装依赖并启动：
 
    ```sh
    npm ci
    npm start
    ```
 
-3. Select the wired IPv4 interface connected to the DJ equipment, then start
-   monitoring.
-4. On first launch, allow Local Network access on macOS. On Windows, allow the
-   firewall prompt only for trusted private networks.
-5. Web/WS access is local-only by default. Enable trusted-LAN access in Advanced
-   settings only when another trusted device needs the viewer.
+3. 在应用中选择连接 DJ 设备的有线 IPv4 网卡，然后开始监看。
+4. macOS 首次运行时允许“本地网络”访问；Windows 弹出防火墙提示时只允许可信专用网络。
+5. Web/WS 默认仅本机可访问。只有可信手机或另一台电脑需要监看时，才在高级设置中开启
+   “可信 LAN”。
 
-Connected deck state, BPM and live transport information confirm basic
-monitoring. Titles, waveforms and cues additionally require a compatible
-player, the correct Virtual CDJ interface and accessible DBServer data.
+看到 Deck 连接状态、BPM 和实时播放信息表示基础监听成功。曲名、波形和 Cue 还需要
+兼容播放器、正确的 Virtual CDJ 网卡以及可访问的 DBServer 数据。
 
-## Requirements
+## 运行要求
 
-- Node.js 22.12 or newer for development.
-- macOS or Windows. Linux is not currently supported.
-- A wired IPv4 interface on the same trusted LAN as the DJ equipment.
-- Optional Resolume Arena, BlackHole or VB-CABLE installations are provided
-  and licensed separately by their vendors.
+- 源码开发需要 Node.js 22.12 或更高版本。
+- 支持 macOS 和 Windows；目前不支持 Linux。
+- 电脑需通过有线 IPv4 网卡与 DJ 设备处于同一可信局域网。
+- Resolume Arena、BlackHole、VB-CABLE 均由各自厂商单独提供和授权，本项目不捆绑。
 
-## Device compatibility and deck-count guidance
+## 设备兼容性与 CDJ 数量建议
 
-- **CDJ-3000X:** not tested; compatibility is unknown.
-- **CDJ-1500X:** not tested; compatibility is unknown.
-- **Models earlier than CDJ-3000:** strict maximum of three physical CDJs
-  alongside the monitor.
-- **CDJ-3000 and later generations:** maximum of five physical CDJs alongside
-  the monitor.
-- Player firmware, mixer/network topology and device-number allocation can all
-  affect interoperability. Test the exact show setup away from production.
+- **CDJ-3000X：**尚未测试，兼容性未知。
+- **CDJ-1500X：**尚未测试，兼容性未知。
+- **CDJ-3000 以下机型：**与监听器同时使用时，严格限制最多 3 台实体 CDJ。
+- **CDJ-3000 及更新一代机型：**与监听器同时使用时，最多 5 台实体 CDJ。
+- 播放器固件、Mixer/网络拓扑以及设备编号分配都可能影响兼容性。正式演出前必须用
+  实际设备组合进行离线测试。
 
-The monitor's Virtual CDJ compatibility layer announces a logical player
-identity so compatible equipment can return metadata and waveform data. The
-device-count limits above account for that virtual identity. The five-player
-capacity guidance for the CDJ-3000 generation and later does not confirm
-compatibility for individually untested models such as CDJ-3000X or CDJ-1500X.
+监听器的 Virtual CDJ 兼容层会声明一个逻辑播放器身份，使兼容设备返回元数据和波形。
+上述数量限制已经考虑了这个虚拟身份。CDJ-3000 及更新一代机型可连接 5 台的容量说明，
+并不代表已经确认 CDJ-3000X 或 CDJ-1500X 等未测试机型可以兼容。
 
-## Develop from source
+## 从源码开发
 
 ```sh
 npm ci
@@ -119,34 +101,31 @@ npm test
 npm start
 ```
 
-The test suite is fixture-driven and does not require physical DJ hardware.
-Native endpoint routing and actual LTC lock still require platform and hardware
-smoke tests.
+测试套件使用 Fixture，不要求连接实体 DJ 硬件。原生音频端点路由和真实 LTC 锁定仍需在
+目标平台与硬件上进行冒烟测试。
 
-## Network surfaces
+## 网络接口
 
-| Surface | Default | Bind/destination | Notes |
+| 接口 | 默认状态 | 绑定/目标 | 说明 |
 | --- | --- | --- | --- |
-| PRO DJ LINK UDP | listening while monitor runs | selected local interface | Ports 50000, 50001, 50002 and 50004 |
-| TCNet UDP capture | listening while monitor runs | local interfaces | Ports 60000, 60001, 60002, 65023 and 65024 |
-| WebSocket | enabled | `127.0.0.1:7071` | Local JSON state output |
-| Web Console | enabled | `127.0.0.1:7072` | LAN binding requires explicit trusted-LAN opt-in |
-| OSC | disabled | `127.0.0.1:9000` | User-configurable destination |
-| Arena Web API | disabled | `127.0.0.1:8080` | BPM/downbeat fallback; no continuous clip scrubbing by default |
-| Audio LTC | disabled | selected audio endpoint | Virtual/physical routing must be explicitly configured |
+| PRO DJ LINK UDP | 监听器运行时监听 | 所选本地网卡 | 端口 50000、50001、50002、50004 |
+| TCNet UDP 捕获 | 监听器运行时监听 | 本地网卡 | 端口 60000、60001、60002、65023、65024 |
+| WebSocket | 开启 | `127.0.0.1:7071` | 本机 JSON 状态输出 |
+| Web Console | 开启 | `127.0.0.1:7072` | 只有明确开启可信 LAN 后才绑定局域网 |
+| OSC | 关闭 | `127.0.0.1:9000` | 用户可修改目标地址 |
+| Arena Web API | 关闭 | `127.0.0.1:8080` | BPM/Downbeat 回退；默认不持续拖动 Clip |
+| Audio LTC | 关闭 | 所选音频端点 | 必须显式配置虚拟/物理路由 |
 
-The trusted-LAN Web Console does not provide account authentication or TLS.
-Never forward ports 7071/7072 to the public internet or use them on an
-untrusted Wi-Fi/VLAN. See [SECURITY.md](SECURITY.md).
+可信 LAN Web Console 不提供账号认证或 TLS。禁止把 7071/7072 端口映射到公网，也不要在
+不可信 Wi-Fi/VLAN 中使用。详见 [SECURITY.md](SECURITY.md)。
 
-## Timing and outputs
+## 时间与输出
 
-Deck timing is computed once and shared by the desktop UI, LAN viewer, OSC,
-Arena and LTC outputs. Absolute-position packets are preferred when fresh;
-beat-grid timing can provide a fallback. Paused decks hold their last valid
-anchor instead of continuing to drift.
+Deck 时间只计算一次，并由桌面 UI、LAN Viewer、OSC、Arena 和 LTC 共享。系统优先使用
+新鲜的绝对位置包，并可使用 Beat Grid 时间作为回退。Deck 暂停时会保持最后一个有效锚点，
+而不是继续漂移。
 
-Useful OSC fields include:
+常用 OSC 字段包括：
 
 - `/vj/deck/{deck}/timingValid`
 - `/vj/deck/{deck}/timecode`
@@ -157,93 +136,81 @@ Useful OSC fields include:
 - `/vj/arena/elapsed`
 - `/vj/arena/progress`
 
-`LTC delay compensation` applies only to generated LTC audio and never shifts
-canonical deck, OSC or TCNet time.
+`LTC delay compensation` 只影响生成的 LTC 音频，不会移动统一 Deck、OSC 或 TCNet 时间。
 
-## Build applications
+## 构建应用
 
-macOS Apple Silicon:
+macOS Apple Silicon：
 
 ```sh
 npm run package:mac
 ```
 
-macOS Intel:
+macOS Intel：
 
 ```sh
 npm run package:mac:x64
 ```
 
-Public macOS distribution requires Developer ID signing and notarization. The
-macOS LTC helper is compiled with `/usr/bin/swift`, so Xcode Command Line Tools
-are required for that development path.
+公开分发 macOS 应用需要 Developer ID 签名和公证。macOS LTC 辅助程序通过
+`/usr/bin/swift` 编译，因此该开发路径需要 Xcode Command Line Tools。
 
-Windows x64 builds must run in a native Windows 10/11 environment with Visual
-Studio 2022 Build Tools (Desktop development with C++) and CMake:
+Windows x64 构建需在原生 Windows 10/11 环境安装 Visual Studio 2022 Build Tools
+（Desktop development with C++）和 CMake：
 
 ```bat
 npm run package:win
 ```
 
-The prepackage step builds the matching WASAPI helper. Windows ARM64 scripts
-exist but remain experimental until validated on real ARM64 hardware. See
-[`src/windows-audio-helper/README.md`](src/windows-audio-helper/README.md).
+预打包步骤会构建匹配架构的 WASAPI 辅助程序。Windows ARM64 脚本仍属实验性，需在真实
+ARM64 硬件验证。详见
+[`src/windows-audio-helper/README.md`](src/windows-audio-helper/README.md)。
 
-The NSIS installer/portable outer stub may be reported as 32-bit even though
-the packaged Electron application and helper are x86-64.
+NSIS 安装版/便携版外层 Stub 可能显示为 32 位，但其中的 Electron 应用和辅助程序均为 x86-64。
 
-## Repository layout
+## 仓库结构
 
 ```text
-src/main.cjs                    Electron main process
-src/renderer/                   Desktop UI
-src/prolink/                    Protocol, timing and output modules
-src/windows-audio-helper/       Native WASAPI LTC helper source
-tests/                          Main regression suite
-labs/timecode-consistency/      Isolated timing/capture experiments
-labs/ltc-audio-timecode/        LTC rendering and routing experiments
-docs/                           Publish-safe architecture/research notes
+src/main.cjs                    Electron 主进程
+src/renderer/                   桌面 UI
+src/prolink/                    协议、时间与输出模块
+src/windows-audio-helper/       原生 WASAPI LTC 辅助程序源码
+tests/                          主回归测试
+labs/timecode-consistency/      隔离的时间/捕获实验
+labs/ltc-audio-timecode/        LTC 渲染与路由实验
+docs/                           可公开的架构/研究文档
 ```
 
-Generated packages, native binaries, WAV files and live packet captures are
-intentionally excluded from Git. Clone optional BlackHole source separately
-from its official repository when running the macOS driver lab.
+生成的安装包、原生二进制、WAV 和真实数据包捕获不会提交到 Git。运行 macOS 驱动实验时，
+请从 BlackHole 官方仓库单独克隆源码。
 
-## Capture and diagnostic privacy
+## 捕获与诊断隐私
 
-TCNet and PRO DJ LINK captures may contain timestamps, private IP addresses,
-device models and track metadata. Do not attach a live capture to a public
-issue. Create a small synthetic fixture or sanitize every identifying field.
+TCNet 和 PRO DJ LINK 捕获可能包含精确时间、私网 IP、设备型号和曲目元数据。不要把真实
+现场捕获直接附到公开 Issue。请创建小型合成 Fixture，或彻底清理所有可识别字段。
 
-Automatic waveform failure logs are reduced before being persisted to disk.
-An explicit user export can contain more detail and must be reviewed before
-sharing.
+自动波形失败日志写入磁盘前会做隐私缩减；用户主动导出的诊断可能包含更多细节，分享前
+必须人工检查。
 
-## Contributing
+## 参与贡献
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change. The project
-keeps a strict no-CDJ-control safety boundary and requires tests for protocol,
-timing and output lifecycle changes.
+提交改动前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。项目坚持“不控制 CDJ”的安全边界，
+协议、时间和输出生命周期改动必须补充测试。
 
-## Acknowledgements
+## 致谢
 
-Protocol interoperability work builds on public research by the Deep Symmetry
-community and related open-source projects. See
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source, license and
-attribution details.
+协议互操作研究基于 Deep Symmetry 社区及相关开源项目的公开工作。来源、许可证和署名详见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## Creator
+## 创作者
 
-Created and maintained by [PROcrush](https://github.com/PROcrush), with
-contributions welcomed from the open-source community.
+由 [PROcrush](https://github.com/PROcrush) 创建并维护，欢迎开源社区参与贡献。
 
-## License
+## 许可证
 
-Original project code is available under the MIT License. The separately
-identified `src/prolink/virtualCdj.cjs` file is distributed under EPL-2.0
-because its startup templates and logic are adapted from Deep Symmetry's
-beat-link project. See [LICENSE](LICENSE),
-[LICENSES/EPL-2.0.txt](LICENSES/EPL-2.0.txt) and
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+项目原创代码采用 MIT License。单独标识的 `src/prolink/virtualCdj.cjs` 因启动模板和逻辑
+改编自 Deep Symmetry 的 beat-link 项目，采用 EPL-2.0。详见 [LICENSE](LICENSE)、
+[LICENSES/EPL-2.0.txt](LICENSES/EPL-2.0.txt) 和
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-All product names and trademarks belong to their respective owners.
+所有产品名称和商标均属于其各自权利人。

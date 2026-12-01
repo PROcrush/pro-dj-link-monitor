@@ -2,7 +2,7 @@
   "name": "pro-dj-link-monitor",
   "version": "1.4.4",
   "private": true,
-  "description": "Unofficial macOS and Windows monitor and VJ bridge for PRO DJ LINK, OSC, WebSocket and LTC workflows, created by PROcrush.",
+  "description": "面向 macOS 和 Windows 的非官方 PRO DJ LINK 监听器与 VJ 桥接，支持 OSC、WebSocket 和 LTC，由 PROcrush 创建。",
   "main": "src/main.cjs",
   "type": "commonjs",
   "scripts": {
