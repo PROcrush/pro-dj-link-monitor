@@ -2,7 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const {execFile} = require('node:child_process');
-const {app, BrowserWindow, ipcMain, dialog, shell} = require('electron');
+const {app, BrowserWindow, Menu, ipcMain, dialog, shell} = require('electron');
 const {listInterfaces} = require('./prolink/interfaces.cjs');
 const {ProLinkMonitor} = require('./prolink/monitor.cjs');
 const {
@@ -14,6 +14,9 @@ const {
 const OFFICIAL_BRIDGE_DOWNLOAD_URL = 'https://www.pioneerdj.com/en/product/software-interfaces/pro-dj-link-bridge/';
 const OFFICIAL_BRIDGE_APP_NAME = 'PRO DJ LINK Bridge.app';
 const APP_CREATOR = 'PROcrush';
+const APP_NAME = 'PRO DJ LINK 监听器';
+
+app.commandLine.appendSwitch('lang', 'zh-CN');
 
 let mainWindow;
 let monitorShutdownPromise = null;
@@ -29,12 +32,72 @@ function configureMonitorLogging() {
 function configureAboutPanel() {
   if (typeof app.setAboutPanelOptions !== 'function') return;
   app.setAboutPanelOptions({
-    applicationName: 'PRO DJ LINK Monitor',
+    applicationName: APP_NAME,
     applicationVersion: app.getVersion(),
     version: app.getVersion(),
-    copyright: `Copyright © 2026 ${APP_CREATOR} and contributors`,
-    credits: `Created by ${APP_CREATOR}\nUnofficial open-source interoperability project.`
+    copyright: `版权所有 © 2026 ${APP_CREATOR} 与贡献者`,
+    credits: `由 ${APP_CREATOR} 创建\n非官方开源互操作项目。`
   });
+}
+
+function createApplicationMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [
+    ...(isMac ? [{
+      label: APP_NAME,
+      submenu: [
+        {role: 'about', label: '关于'},
+        {type: 'separator'},
+        {role: 'services', label: '服务'},
+        {type: 'separator'},
+        {role: 'hide', label: '隐藏'},
+        {role: 'hideOthers', label: '隐藏其他'},
+        {role: 'unhide', label: '显示全部'},
+        {type: 'separator'},
+        {role: 'quit', label: '退出'}
+      ]
+    }] : []),
+    {
+      label: '文件',
+      submenu: [
+        isMac ? {role: 'close', label: '关闭窗口'} : {role: 'quit', label: '退出'}
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        {role: 'undo', label: '撤销'},
+        {role: 'redo', label: '重做'},
+        {type: 'separator'},
+        {role: 'cut', label: '剪切'},
+        {role: 'copy', label: '复制'},
+        {role: 'paste', label: '粘贴'},
+        {role: 'selectAll', label: '全选'}
+      ]
+    },
+    {
+      label: '视图',
+      submenu: [
+        {role: 'reload', label: '重新加载'},
+        {role: 'togglefullscreen', label: '切换全屏'},
+        {role: 'toggleDevTools', label: '开发者工具'}
+      ]
+    },
+    {
+      label: '窗口',
+      submenu: [
+        {role: 'minimize', label: '最小化'},
+        {role: 'zoom', label: '缩放'},
+        ...(isMac ? [
+          {type: 'separator'},
+          {role: 'front', label: '前置全部窗口'}
+        ] : [
+          {role: 'close', label: '关闭'}
+        ])
+      ]
+    }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createWindow() {
@@ -44,7 +107,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 680,
     backgroundColor: '#111313',
-    title: `PRO DJ LINK Monitor — ${APP_CREATOR}`,
+    title: `${APP_NAME} — ${APP_CREATOR}`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -78,6 +141,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     configureAboutPanel();
+    createApplicationMenu();
     configureMonitorLogging();
     createWindow();
 
@@ -136,7 +200,7 @@ ipcMain.handle('audio:detectVirtual', async () => {
 });
 ipcMain.handle('audio:openVirtualAudioGuide', async () => {
   const recommendation = getVirtualAudioRecommendation();
-  if (!recommendation.downloadUrl) return {ok: false, error: 'No installer URL for this platform'};
+  if (!recommendation.downloadUrl) return {ok: false, error: '当前平台没有安装包地址'};
   await shell.openExternal(recommendation.downloadUrl);
   return {ok: true, recommendation};
 });
@@ -192,7 +256,7 @@ ipcMain.handle('monitor:reportWaveformIssue', (_event, issue = {}) => {
 
 ipcMain.handle('monitor:exportJson', async () => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export PRO DJ LINK snapshot',
+    title: '导出 PRO DJ LINK 快照',
     defaultPath: `pro-dj-link-snapshot-${new Date().toISOString().replaceAll(':', '-')}.json`,
     filters: [{name: 'JSON', extensions: ['json']}]
   });
@@ -204,9 +268,9 @@ ipcMain.handle('monitor:exportJson', async () => {
 
 ipcMain.handle('monitor:exportWaveformLog', async () => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export waveform failure log',
+    title: '导出波形失败日志',
     defaultPath: `pro-dj-link-waveform-failures-${new Date().toISOString().replaceAll(':', '-')}.jsonl`,
-    filters: [{name: 'JSON Lines', extensions: ['jsonl']}, {name: 'JSON', extensions: ['json']}]
+    filters: [{name: 'JSON 行', extensions: ['jsonl']}, {name: 'JSON', extensions: ['json']}]
   });
 
   if (result.canceled || !result.filePath) return {canceled: true};
@@ -216,9 +280,9 @@ ipcMain.handle('monitor:exportWaveformLog', async () => {
 
 ipcMain.handle('monitor:exportTcnetCapture', async () => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export TCNet capture',
+    title: '导出 TCNet 抓包',
     defaultPath: `arena-tcnet-capture-${new Date().toISOString().replaceAll(':', '-')}.jsonl`,
-    filters: [{name: 'JSON Lines', extensions: ['jsonl']}, {name: 'JSON', extensions: ['json']}]
+    filters: [{name: 'JSON 行', extensions: ['jsonl']}, {name: 'JSON', extensions: ['json']}]
   });
 
   if (result.canceled || !result.filePath) return {canceled: true};
@@ -266,12 +330,12 @@ function requestArenaJson(requestPath) {
         try {
           resolve(JSON.parse(body));
         } catch (error) {
-          reject(new Error(`Invalid Arena JSON: ${error.message}`));
+          reject(new Error(`Arena 返回的 JSON 无效：${error.message}`));
         }
       });
     });
 
-    request.on('timeout', () => request.destroy(new Error('request timeout')));
+    request.on('timeout', () => request.destroy(new Error('请求超时')));
     request.on('error', reject);
     request.end();
   });
@@ -305,7 +369,7 @@ function disabledOfficialBridgeState() {
     disabled: true,
     path: null,
     downloadUrl: OFFICIAL_BRIDGE_DOWNLOAD_URL,
-    lastError: '官方 Bridge 路线已禁用，当前版本只使用 Virtual CDJ / PRO DJ LINK 被动读取。'
+    lastError: '官方桥接路线已禁用，当前版本只使用虚拟 CDJ 和 PRO DJ LINK 被动读取。'
   };
 }
 

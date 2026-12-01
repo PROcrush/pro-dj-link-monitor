@@ -1,10 +1,10 @@
-# Contributing
+# 参与贡献
 
-Thanks for helping improve PRO DJ LINK Monitor.
+感谢你帮助改进 PRO DJ LINK 监听器。英文说明见 [CONTRIBUTING.en.md](CONTRIBUTING.en.md)。
 
-## Development setup
+## 开发环境
 
-Use Node.js 22.12 or newer:
+使用 Node.js 22.12 或更高版本：
 
 ```sh
 npm ci
@@ -12,49 +12,37 @@ npm test
 npm start
 ```
 
-Keep changes focused and add regression tests for protocol parsing, timing,
-output routing or lifecycle behavior.
+改动尽量集中。协议解析、时间计算、输出路由或生命周期行为需要补充回归测试。
 
-## Safety invariants
+## 安全边界
 
-- Do not add CDJ load, play, pause, master, sync or track-control commands.
-- A missing or stale timing anchor must remain unavailable; never invent
-  `00:00:00:00`.
-- Generated LTC delay compensation must not modify canonical deck timing.
-- Network-facing services must be loopback-only by default. LAN exposure must
-  remain an explicit user choice.
-- Do not commit live packet captures, logs, track metadata, device identifiers,
-  local paths, build products or third-party binaries.
+- 不要加入让 CDJ 加载曲目、播放、暂停、主控、同步或轨道控制的命令。
+- 时间锚点缺失或过期时必须保持不可用，不要编造 `00:00:00:00`。
+- 生成的 LTC 延迟补偿不得改动统一的 Deck 时间。
+- 面向网络的服务默认只能本机访问。暴露到局域网必须由用户明确选择。
+- 不要提交真实数据包捕获、日志、曲目元数据、设备标识、本机路径、构建产物或第三方二进制文件。
 
-## Protocol fixtures
+## 协议测试数据
 
-Use synthetic fixtures where possible. If a real capture is necessary, remove
-timestamps, IP/MAC addresses, device-unique values and track metadata before
-placing it under version control. Explain how the fixture was sanitized.
+尽量使用合成 Fixture。如果必须使用真实捕获，放入版本库之前要去掉时间戳、IP/MAC 地址、设备唯一值和曲目元数据，并说明清理方式。
 
-## Windows helper
+## Windows 辅助程序
 
-The WASAPI helper requires Windows 10/11, Visual Studio 2022 Build Tools with
-Desktop development with C++, and CMake. See
-`src/windows-audio-helper/README.md`.
+WASAPI 辅助程序需要 Windows 10/11、带“使用 C++ 的桌面开发”的 Visual Studio 2022 Build Tools，以及 CMake。详见 `src/windows-audio-helper/README.md`。
 
-## Licensing contributions
+## 贡献许可
 
-By submitting a contribution, you certify that you have the right to provide
-it under the license that applies to the modified file. New original files use
-MIT unless clearly documented otherwise. Changes to
-`src/prolink/virtualCdj.cjs` remain under EPL-2.0.
+提交贡献即表示你有权按所修改文件适用的许可证提供这些内容。新建的原创文件默认使用 MIT，除非另有明确说明。对 `src/prolink/virtualCdj.cjs` 的修改仍使用 EPL-2.0。
 
-Use a Developer Certificate of Origin sign-off in commits:
+提交时请使用开发者来源证书签名：
 
 ```text
-Signed-off-by: Your Name <you@example.com>
+Signed-off-by: 你的名字 <you@example.com>
 ```
 
-## Pull request checklist
+## 拉取请求检查
 
-- Tests pass with `npm test`.
-- New behavior is documented.
-- No secrets, personal data, captures or generated binaries are included.
-- Platform-specific behavior states what was and was not tested on real
-  hardware.
+- `npm test` 通过。
+- 新行为已写入文档。
+- 不包含密钥、个人数据、捕获文件或生成的二进制文件。
+- 涉及特定平台的行为写明在真实硬件上测过什么、没测什么。

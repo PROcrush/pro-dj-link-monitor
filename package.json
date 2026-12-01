@@ -2,7 +2,7 @@
   "name": "pro-dj-link-monitor",
   "version": "1.4.4",
   "private": true,
-  "description": "Unofficial macOS and Windows monitor and VJ bridge for PRO DJ LINK, OSC, WebSocket and LTC workflows, created by PROcrush.",
+  "description": "面向 macOS 和 Windows 的非官方 PRO DJ LINK 监听器与 VJ 桥接，支持 OSC、WebSocket 和 LTC，由 PROcrush 创建。",
   "main": "src/main.cjs",
   "type": "commonjs",
   "scripts": {
@@ -46,8 +46,8 @@
   },
   "build": {
     "appId": "io.github.procrush.prodjlinkmonitor",
-    "productName": "PRO DJ LINK Monitor",
-    "copyright": "Copyright © 2026 PROcrush and contributors",
+    "productName": "PRO DJ LINK 监听器",
+    "copyright": "版权所有 © 2026 PROcrush 与贡献者",
     "files": [
       "src/main.cjs",
       "src/preload.cjs",
@@ -80,9 +80,9 @@
     "mac": {
       "category": "public.app-category.music",
       "extendInfo": {
-        "NSLocalNetworkUsageDescription": "Discover and monitor DJ devices on your selected local network.",
-        "NSHumanReadableCopyright": "Copyright © 2026 PROcrush and contributors",
-        "CFBundleGetInfoString": "PRO DJ LINK Monitor by PROcrush"
+        "NSLocalNetworkUsageDescription": "用于在所选本地网络上发现并监看 DJ 设备。",
+        "NSHumanReadableCopyright": "版权所有 © 2026 PROcrush 与贡献者",
+        "CFBundleGetInfoString": "PRO DJ LINK 监听器，由 PROcrush 创建"
       }
     },
     "win": {

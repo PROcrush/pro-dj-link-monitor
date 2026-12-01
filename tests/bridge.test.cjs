@@ -728,12 +728,12 @@ test('creates LAN web monitor HTML with same-origin websocket path', () => {
 
   assert.match(html, /PRO DJ LINK 局域网监控/);
   assert.match(html, /location\.host \+ '\/ws'/);
-  assert.match(html, /实时BPM/);
+  assert.match(html, /实时节拍/);
   assert.match(html, /layoutSelect/);
   assert.match(html, /waveformModeSelect/);
   assert.match(html, /waveformViewSelect/);
   assert.match(html, /masterWatch/);
-  assert.match(html, /等待 MASTER/);
+  assert.match(html, /等待主控/);
   assert.match(html, /followWaveformWindowMs/);
   assert.match(html, /getWaveformViewport/);
   assert.match(html, /refreshButton/);
@@ -741,7 +741,7 @@ test('creates LAN web monitor HTML with same-origin websocket path', () => {
   assert.match(html, /mergeMonitorState/);
   assert.match(html, /master-chip/);
   assert.match(html, /live-chip/);
-  assert.match(html, /3Band/);
+  assert.match(html, /三频段/);
   assert.match(html, /正在播放/);
   assert.match(html, /待播/);
 });
@@ -945,9 +945,9 @@ test('desktop UI exposes one-click Arena connection status', () => {
 
   assert.match(html, /arenaConnectButton/);
   assert.match(html, /Arena 未连接/);
-  assert.match(html, /Virtual CDJ/);
-  assert.match(html, /Bridge \/ TCNet 禁用/);
-  assert.match(html, /Arena BPM/);
+  assert.match(html, /虚拟 CDJ/);
+  assert.match(html, /桥接已禁用/);
+  assert.match(html, /节拍备用/);
   assert.match(html, /ltcSourceMode/);
   assert.match(renderer, /data-ltc-source/);
   assert.match(renderer, /handleDeckLtcSourceClick/);

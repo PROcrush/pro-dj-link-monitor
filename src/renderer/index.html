@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PRO DJ LINK Monitor — PROcrush</title>
+    <title>PRO DJ LINK 监听器 — PROcrush</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="view-monitor">
@@ -14,13 +14,13 @@
           <div>
             <p>PRO DJ LINK</p>
             <h1>实时监看</h1>
-            <span class="brand-credit">Created by PROcrush</span>
+            <span class="brand-credit">由 PROcrush 创建</span>
           </div>
         </div>
 
         <div id="masterWatch" class="master-watch">
           <span>主控状态</span>
-          <strong>等待 MASTER</strong>
+          <strong>等待主控</strong>
         </div>
 
         <div class="control-strip">
@@ -32,9 +32,9 @@
           </select>
           <select id="waveformModeSelect" class="waveform-mode-select">
             <option value="auto">自动波形</option>
-            <option value="three-band">3Band</option>
-            <option value="rgb">RGB</option>
-            <option value="blue">Blue</option>
+            <option value="three-band">三频段</option>
+            <option value="rgb">彩色</option>
+            <option value="blue">蓝色</option>
           </select>
           <select id="waveformViewSelect" class="waveform-view-select">
             <option value="overview">总览</option>
@@ -45,14 +45,14 @@
         <div class="transport-strip">
           <span id="statusPill" class="status-pill idle">未监听</span>
           <button id="startButton" class="primary-button" type="button">开始</button>
-          <button id="forceRefreshButton" class="tool-button" type="button" title="重新读取当前曲目的曲库、波形、Cue 和 Beatgrid">刷新</button>
+          <button id="forceRefreshButton" class="tool-button" type="button" title="重新读取当前曲目的曲库、波形、提示点和节拍网格">刷新</button>
           <button id="stopButton" class="tool-button" type="button">停止</button>
           <button id="advancedNavButton" class="tool-button settings-button" type="button">高级</button>
         </div>
       </header>
 
       <div class="web-address-bar">
-        <span>Web Console</span>
+        <span>网页监看</span>
         <strong id="webAddressText">http://127.0.0.1:7072/</strong>
       </div>
 
@@ -64,7 +64,7 @@
         <section id="advancedPage" class="advanced-page" aria-label="高级控制">
           <div class="advanced-head">
             <div>
-              <p>PRO DJ LINK SETUP</p>
+              <p>监听设置</p>
               <h2>高级控制</h2>
             </div>
             <button id="monitorNavButton" class="tool-button" type="button">返回监看</button>
@@ -73,28 +73,28 @@
           <div class="advanced-grid">
             <section class="advanced-panel">
               <div class="panel-title">
-                <span>Network</span>
-                <strong>网络 / Web</strong>
+                <span>网络</span>
+                <strong>网页监看</strong>
               </div>
               <div class="settings-row">
-                <span>Web Console</span>
-                <label class="web-pill" title="Web Console 监看端口；默认仅本机浏览器可访问">
-                  <span>WEB</span>
+                <span>网页监看</span>
+                <label class="web-pill" title="网页监看端口；默认仅本机浏览器可访问">
+                  <span>端口</span>
                   <input id="webConsolePort" class="web-port" type="number" min="1024" max="65535" value="7072" />
                 </label>
               </div>
               <div class="settings-row">
                 <span>可信局域网</span>
-                <label class="toggle-pill" title="仅在可信网络开启；开启后同一局域网设备可访问 Web Console">
+                <label class="toggle-pill" title="仅在可信网络开启；开启后同一局域网设备可访问网页监看">
                   <input id="webConsoleLanToggle" type="checkbox" />
-                  <span>允许 LAN 访问</span>
+                  <span>允许局域网访问</span>
                 </label>
               </div>
             </section>
 
             <section class="advanced-panel">
               <div class="panel-title">
-                <span>Waveform</span>
+                <span>波形</span>
                 <strong>波形显示</strong>
               </div>
               <label class="range-pill">
@@ -109,38 +109,38 @@
 
             <section class="advanced-panel advanced-panel-wide">
               <div class="panel-title">
-                <span>Output</span>
+                <span>输出</span>
                 <strong>输出同步</strong>
               </div>
               <div class="settings-row">
-                <span>Pioneer</span>
-                <div class="pioneer-sync-control" title="当前根基路线：Virtual CDJ + PRO DJ LINK 被动读取；Bridge / TCNet 输出禁用">
+                <span>设备</span>
+                <div class="pioneer-sync-control" title="当前路线：虚拟 CDJ 加 PRO DJ LINK 被动读取；桥接与 TCNet 输出已禁用">
                   <select id="arenaPioneerMode" class="pioneer-sync-select" disabled>
-                    <option value="off">Virtual CDJ</option>
+                    <option value="off">虚拟 CDJ</option>
                   </select>
-                  <button id="officialBridgeButton" class="tool-button" type="button" disabled hidden>Bridge 禁用</button>
-                  <span id="officialBridgeStatus" class="bridge-status ready">Bridge / TCNet 禁用</span>
+                  <button id="officialBridgeButton" class="tool-button" type="button" disabled hidden>桥接已禁用</button>
+                  <span id="officialBridgeStatus" class="bridge-status ready">桥接已禁用</span>
                 </div>
               </div>
               <div class="settings-row">
-                <span>TCNet 抓包</span>
+                <span>协议抓包</span>
                 <div class="capture-pill">
                   <span id="tcnetCaptureStatus" class="capture-count">0 包</span>
-                  <button id="tcnetCaptureButton" class="tool-button" type="button" title="导出 Arena / PRO DJ LINK Bridge / ShowKontrol 的 TCNet 抓包 JSONL">导出抓包</button>
+                  <button id="tcnetCaptureButton" class="tool-button" type="button" title="导出 Arena、PRO DJ LINK 桥接和 ShowKontrol 的 TCNet 抓包">导出抓包</button>
                 </div>
               </div>
               <div class="settings-row">
-                <span>OSC</span>
+                <span>开放控制</span>
                 <label class="osc-pill">
                   <input id="oscToggle" type="checkbox" />
-                  <span>OSC</span>
+                  <span>开关</span>
                   <input id="oscHost" class="osc-host" type="text" value="127.0.0.1" />
                   <input id="oscPort" class="osc-port" type="number" min="1" max="65535" value="9000" />
                 </label>
               </div>
               <div class="settings-row">
                 <span>Arena</span>
-                <button id="arenaConnectButton" class="arena-connect-button disconnected" type="button" title="连接 Resolume Arena Webserver">Arena 未连接</button>
+                <button id="arenaConnectButton" class="arena-connect-button disconnected" type="button" title="连接 Resolume Arena 网页服务">Arena 未连接</button>
               </div>
               <div class="settings-row">
                 <span>虚拟声卡</span>
@@ -151,41 +151,41 @@
                 <div id="ltcPreflightStatus" class="ltc-preflight-status" title="等待虚拟声卡检测">等待检测</div>
               </div>
               <div class="settings-row">
-                <span>Output M</span>
-                <label class="ltc-demo-pill" title="把 Output M 的源 Deck 转成音频 LTC，通过虚拟声卡送给 Arena SMPTE 输入">
+                <span>主输出</span>
+                <label class="ltc-demo-pill" title="把主输出的来源播放台转成音频时间码，通过虚拟声卡送给 Arena 时间码输入">
                   <input id="ltcDemoToggle" type="checkbox" />
-                  <span>LTC</span>
-                  <select id="ltcSourceMode" class="ltc-source-select" title="Output M 时间码源">
+                  <span>时间码</span>
+                  <select id="ltcSourceMode" class="ltc-source-select" title="主输出时间码来源">
                     <option value="auto" selected>自动</option>
-                    <option value="deck-1">D1</option>
-                    <option value="deck-2">D2</option>
-                    <option value="deck-3">D3</option>
-                    <option value="deck-4">D4</option>
+                    <option value="deck-1">1号台</option>
+                    <option value="deck-2">2号台</option>
+                    <option value="deck-3">3号台</option>
+                    <option value="deck-4">4号台</option>
                   </select>
-                  <input id="ltcManualRouteToggle" type="checkbox" title="手动路由：系统默认输出与 Arena Audio Input 已连接到同一虚拟声卡" />
+                  <input id="ltcManualRouteToggle" type="checkbox" title="手动路由：系统默认输出与 Arena 音频输入已连接到同一虚拟声卡" />
                   <span>手动</span>
-                  <input id="ltcDemoConfigureArena" type="checkbox" checked title="自动把目标 Clip 切到 SMPTE 输入并连接" />
-                  <span>SMPTE</span>
-                  <select id="ltcDemoSmpteInput" class="ltc-smpte-select" title="Arena SMPTE 输入">
+                  <input id="ltcDemoConfigureArena" type="checkbox" checked title="自动把目标片段切到时间码输入并连接" />
+                  <span>时间码输入</span>
+                  <select id="ltcDemoSmpteInput" class="ltc-smpte-select" title="Arena 时间码输入">
                     <option value="SMPTE 1">1</option>
                     <option value="SMPTE 2" selected>2</option>
                   </select>
-                  <input id="ltcDemoSeconds" class="ltc-seconds" type="number" min="5" max="600" value="60" title="每段 LTC 音频秒数" />
+                  <input id="ltcDemoSeconds" class="ltc-seconds" type="number" min="5" max="600" value="60" title="每段时间码音频秒数" />
                   <span>补偿</span>
-                  <input id="ltcOffsetMs" class="ltc-offset" type="number" min="-1000" max="1000" step="10" value="0" title="LTC 延迟补偿 ms：视频慢填正数，视频快填负数" />
-                  <span>ms</span>
+                  <input id="ltcOffsetMs" class="ltc-offset" type="number" min="-1000" max="1000" step="10" value="0" title="时间码延迟补偿，单位毫秒：视频慢填正数，视频快填负数" />
+                  <span>毫秒</span>
                   <span id="ltcDemoStatus" class="ltc-demo-status">待机</span>
                 </label>
               </div>
-              <label class="arena-pill" title="通过 Resolume Webserver 8080，同步当前 MASTER / ON AIR / 正在播放 Deck 的 BPM 与拍点，不连续拖动素材播放头">
+              <label class="arena-pill" title="通过 Resolume 网页服务 8080 端口，同步当前主控、播出中或正在播放的播放台节拍，不连续拖动素材播放头">
                 <input id="arenaTimecodeToggle" type="checkbox" />
-                <span>Arena BPM 备用</span>
-                <input id="arenaLayer" class="arena-number" type="number" min="1" max="999" value="1" title="Arena Layer" />
-                <input id="arenaClip" class="arena-number" type="number" min="1" max="999" value="1" title="Arena Clip" />
+                <span>节拍备用</span>
+                <input id="arenaLayer" class="arena-number" type="number" min="1" max="999" value="1" title="Arena 图层" />
+                <input id="arenaClip" class="arena-number" type="number" min="1" max="999" value="1" title="Arena 片段" />
                 <select id="timecodeFps" class="timecode-fps" title="时间码帧率">
-                  <option value="25">25fps</option>
-                  <option value="24">24fps</option>
-                  <option value="30">30fps</option>
+                  <option value="25">25 帧</option>
+                  <option value="24">24 帧</option>
+                  <option value="30">30 帧</option>
                 </select>
               </label>
             </section>

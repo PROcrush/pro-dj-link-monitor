@@ -263,7 +263,7 @@ async function startMonitorOnce({manual = false} = {}) {
     const detectedRoute = Boolean(state.virtualAudio?.ok && state.virtualAudio?.preferred);
     if (!routeReady || (!detectedRoute && !manualRouteAllowed)) {
       const action = preflight.action || `请先安装或选择 ${state.virtualAudio?.recommendation?.label || 'BlackHole 2ch'}。`;
-      window.alert(`LTC Demo 需要兼容 Arena 的虚拟声卡。\n${preflight.headline || ''}\n${action}`.trim());
+      window.alert(`时间码演示需要兼容 Arena 的虚拟声卡。\n${preflight.headline || ''}\n${action}`.trim());
       els.ltcDemoToggle.checked = false;
     }
   }
@@ -408,8 +408,8 @@ function renderMasterWatch(deckCards) {
   const masterDeck = deckCards.find((deck) => deck.isMaster);
   const liveDeck = deckCards.find((deck) => deck.stateClass === 'playing');
   const label = [
-    masterDeck ? `MASTER D${masterDeck.id}` : '等待 MASTER',
-    liveDeck ? `LIVE D${liveDeck.id}` : ''
+    masterDeck ? `主控 台${masterDeck.id}` : '等待主控',
+    liveDeck ? `播出 台${liveDeck.id}` : ''
   ].filter(Boolean).join(' / ');
   const text = els.masterWatch.querySelector('strong');
   if (text && text.textContent !== label) text.textContent = label;
@@ -499,12 +499,12 @@ function renderArenaStatus() {
 
   const details = [];
   if (connectedClip) details.push(`L${connectedClip.layer} / C${connectedClip.clip}${connectedClip.name ? ` ${connectedClip.name}` : ''}`);
-  if (timecode.bpm) details.push(`BPM ${Number(timecode.bpm).toFixed(2)}`);
+  if (timecode.bpm) details.push(`节拍 ${Number(timecode.bpm).toFixed(2)}`);
   if (timecode.beatInMeasure) details.push(`拍 ${timecode.beatInMeasure}`);
-  if (state.monitor?.outputs?.ltcDemo?.playing) details.push('LTC Demo');
+  if (state.monitor?.outputs?.ltcDemo?.playing) details.push('时间码演示');
   if (hasError) details.push(timecode.lastError);
   if (!connected && state.arena?.error) details.push(state.arena.error);
-  els.arenaConnectButton.title = details.length ? details.join(' | ') : '连接 Resolume Arena Webserver';
+  els.arenaConnectButton.title = details.length ? details.join(' | ') : '连接 Resolume Arena 网页服务';
 }
 
 async function detectVirtualAudio() {
@@ -540,7 +540,7 @@ function renderVirtualAudioStatus() {
   const details = [];
   if (state.virtualAudio?.preflight?.headline) details.push(state.virtualAudio.preflight.headline);
   if (state.virtualAudio?.preflight?.action) details.push(state.virtualAudio.preflight.action);
-  if (preferred) details.push(`${preferred.inputChannels} in / ${preferred.outputChannels} out`);
+  if (preferred) details.push(`${preferred.inputChannels} 入 / ${preferred.outputChannels} 出`);
   if (preferred?.playbackEndpoint?.name) details.push(`软件输出：${preferred.playbackEndpoint.name}`);
   if (preferred?.recordingEndpoint?.name) details.push(`Arena 输入：${preferred.recordingEndpoint.name}`);
   if (state.virtualAudio?.candidates?.length) details.push(`${state.virtualAudio.candidates.length} 个候选`);
@@ -564,7 +564,7 @@ function renderLtcPreflightStatus() {
   if (ok && preflight.requiresManualRouting) {
     els.ltcPreflightStatus.textContent = '需要手动路由';
   } else if (ok && preflight.platform === 'win32' && preflight.status === 'ready-auto-route') {
-    els.ltcPreflightStatus.textContent = 'WASAPI 直连';
+    els.ltcPreflightStatus.textContent = '音频直连';
   } else if (ok) {
     els.ltcPreflightStatus.textContent = '可自动路由';
   } else if (preflight.status === 'no-audio-devices-visible') {
@@ -595,16 +595,16 @@ function renderLtcDemoStatus() {
   } else if (demo.lastError) {
     els.ltcDemoStatus.textContent = summarizeLtcDemoError(demo.lastError);
   } else if (demo.playing) {
-    els.ltcDemoStatus.textContent = `D${demo.sourceDeck || '-'} ${demo.timecode || '--:--:--:--'}`;
+    els.ltcDemoStatus.textContent = `台${demo.sourceDeck || '-'} ${demo.timecode || '--:--:--:--'}`;
   } else {
-    els.ltcDemoStatus.textContent = '等待 Deck';
+    els.ltcDemoStatus.textContent = '等待播放台';
   }
 
   const details = [];
   if (demo.arenaTarget) details.push(`Arena L${demo.arenaTarget.layer}/C${demo.arenaTarget.clip} ${demo.arenaTarget.smpteInput}`);
-  if (demo.arenaConfigured) details.push('已切 SMPTE');
+  if (demo.arenaConfigured) details.push('已切时间码');
   if (demo.audioRoute?.active) details.push(`输出到 ${demo.audioRoute.targetName}`);
-  if (demo.audioRoute?.endpointId) details.push(`WASAPI ${demo.audioRoute.endpointId}`);
+  if (demo.audioRoute?.endpointId) details.push(`音频端点 ${demo.audioRoute.endpointId}`);
   if (demo.audioRoute?.manual && demo.audioRoute?.playbackEndpointName) {
     details.push(`默认播放设为 ${demo.audioRoute.playbackEndpointName}`);
   }
@@ -614,17 +614,17 @@ function renderLtcDemoStatus() {
   if (demo.audioRoute?.reason) details.push(demo.audioRoute.reason);
   if (demo.audioRoute?.originalOutputName) details.push(`原输出 ${demo.audioRoute.originalOutputName}`);
   if (demo.audioRoute?.lastError) details.push(demo.audioRoute.lastError);
-  if (demo.windowsAudioHelper?.ready) details.push('Windows helper 已就绪');
+  if (demo.windowsAudioHelper?.ready) details.push('Windows 辅助程序已就绪');
   if (demo.wavPath) details.push(demo.wavPath);
   if (demo.lastError) details.push(demo.lastError);
-  els.ltcDemoStatus.title = details.join(' | ') || 'LTC Demo 待机';
+  els.ltcDemoStatus.title = details.join(' | ') || '时间码演示待机';
 }
 
 function summarizeLtcDemoError(message = '') {
   const text = String(message || '');
-  if (/等待有效 Deck 时间/.test(text)) return '等待 Deck';
+  if (/等待有效播放台时间/.test(text)) return '等待播放台';
   if (/虚拟声卡|audio route|macAudioDevice|WASAPI|app\.asar/.test(text)) return '路由异常';
-  if (/Arena SMPTE|Arena API|ECONNREFUSED|ETIMEDOUT/.test(text)) return 'Arena异常';
+  if (/Arena SMPTE|Arena API|ECONNREFUSED|ETIMEDOUT/.test(text)) return '连接异常';
   if (/afplay|playback|player/i.test(text)) return '播放异常';
   return '异常';
 }
@@ -636,7 +636,7 @@ function renderTcnetCaptureStatus() {
   const recent = Array.isArray(capture.recent) ? capture.recent : [];
   const last = recent[0];
   els.tcnetCaptureStatus.textContent = `${total} 包`;
-  const detail = last ? `${last.typeName || 'unknown'} ${last.source || ''}:${last.sourcePort || ''} -> ${last.localPort || ''}` : '等待 Arena / Bridge / ShowKontrol TCNet 数据';
+  const detail = last ? `${last.typeName || '未知'} ${last.source || ''}:${last.sourcePort || ''} -> ${last.localPort || ''}` : '等待 Arena、桥接或 ShowKontrol 的 TCNet 数据';
   els.tcnetCaptureStatus.title = detail.trim();
 }
 
@@ -650,7 +650,7 @@ async function startOfficialBridge({manual = false} = {}) {
     running: false,
     disabled: true,
     path: null,
-    lastError: '官方 Bridge 路线已禁用。'
+    lastError: '官方桥接路线已禁用。'
   };
   renderOfficialBridgeStatus({pending: true});
   renderOfficialBridgeStatus();
@@ -660,12 +660,12 @@ async function startOfficialBridge({manual = false} = {}) {
 
 function renderOfficialBridgeStatus(override = {}) {
   if (!els.officialBridgeStatus) return;
-  const label = 'Virtual CDJ 根基';
+  const label = '虚拟 CDJ';
   els.officialBridgeStatus.textContent = label;
   els.officialBridgeStatus.className = 'bridge-status ready';
-  els.officialBridgeStatus.title = '官方 Bridge / TCNet 输出已禁用，只保留 Virtual CDJ + PRO DJ LINK 被动读取。';
+  els.officialBridgeStatus.title = '官方桥接与 TCNet 输出已禁用，只保留虚拟 CDJ 和 PRO DJ LINK 被动读取。';
   if (els.officialBridgeButton) {
-    els.officialBridgeButton.textContent = 'Bridge 禁用';
+    els.officialBridgeButton.textContent = '桥接已禁用';
     els.officialBridgeButton.disabled = true;
   }
 }
@@ -767,7 +767,7 @@ function updateDeckLiveFields(deckCards) {
     if (timeValues[2] && timeValues[2].textContent !== total) timeValues[2].textContent = total;
 
     const miniStats = card.querySelectorAll('.mini-stats span');
-    const cueLabel = deck.cueList ? `Cue ${deck.cueList.hotCueCount || 0} Loop ${deck.cueList.loopCount || 0}` : '等待Cue';
+    const cueLabel = deck.cueList ? `提示点 ${deck.cueList.hotCueCount || 0} 循环 ${deck.cueList.loopCount || 0}` : '等待提示点';
     const beatGridLabel = deck.beatGrid ? `网格 ${deck.beatGrid.beatCount || 0}拍` : '等待网格';
     const waveformLabel = deck.waveform ? `${waveformStyleLabel(deck.waveform)}${deck.waveform.kind === 'big' ? '大波形' : '小波形'} ${waveformPointLabel(deck.waveform)}` : dbRequestLabel(deck.dbRequest);
     const labels = [`拍位 ${beat}`, cueLabel, beatGridLabel, waveformLabel];
@@ -844,7 +844,7 @@ function buildDeckCards(monitor) {
       return {
         id,
         trackKey: trackReferenceKeyFromStatus(status),
-        deviceName: device?.name || `Deck ${id}`,
+        deviceName: device?.name || `台 ${id}`,
         ip: device?.ip || status.source || layer.source || '-',
         title,
         artist: artist || (device ? '已发现设备，等待节拍/曲名/波形数据' : '等待艺人数据'),
@@ -877,7 +877,7 @@ function normalizeVjDeck(deck) {
   return {
     id: deck.id,
     trackKey: deck.trackKey || null,
-    deviceName: deck.name || `Deck ${deck.id}`,
+    deviceName: deck.name || `台 ${deck.id}`,
     title: deck.title || (deck.connected ? `${deck.name || 'CDJ'} 已连接` : '等待曲名数据'),
     artist: deck.artist || (deck.connected ? '等待曲库数据' : '等待艺人数据'),
     bpm: firstNumber(deck.bpm),
@@ -933,7 +933,7 @@ function buildDbRequestLookup(requests) {
 
 function dbRequestLabel(request) {
   if (!request) return '等待波形数据';
-  if (request.state === 'pending') return request.stage === 'cue' ? '请求Cue数据' : '请求曲库/波形';
+  if (request.state === 'pending') return request.stage === 'cue' ? '请求提示点数据' : '请求曲库/波形';
   if (request.state === 'ready') {
     const count = Number(request.waveformCount || 0);
     return count ? `曲库已回填 ${count}组波形` : '曲库已回填';
@@ -949,17 +949,17 @@ function dbRequestLabel(request) {
 
 function renderDeckCard(deck, index) {
   const bpm = deck.bpm !== null ? Number(deck.bpm).toFixed(2) : '--.--';
-  const bpmLabel = deck.bpm !== null ? '实时BPM' : '等待BPM';
+  const bpmLabel = deck.bpm !== null ? '实时节拍' : '等待节拍';
   const elapsed = deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---';
   const remaining = deck.remainingMs !== null ? `-${formatDuration(deck.remainingMs)}` : '--:--.---';
   const total = deck.totalMs !== null ? formatDuration(deck.totalMs) : '--:--.---';
   const beat = deck.beatInMeasure !== null ? deck.beatInMeasure : '-';
   const waveformLabel = deck.waveform ? `${waveformStyleLabel(deck.waveform)}${deck.waveform.kind === 'big' ? '大波形' : '小波形'} ${waveformPointLabel(deck.waveform)}` : dbRequestLabel(deck.dbRequest);
-  const cueLabel = deck.cueList ? `Cue ${deck.cueList.hotCueCount || 0} Loop ${deck.cueList.loopCount || 0}` : '等待Cue';
+  const cueLabel = deck.cueList ? `提示点 ${deck.cueList.hotCueCount || 0} 循环 ${deck.cueList.loopCount || 0}` : '等待提示点';
   const beatGridLabel = deck.beatGrid ? `网格 ${deck.beatGrid.beatCount || 0}拍` : '等待网格';
   const artworkHtml = deck.artwork?.dataUrl ? `<img class="artwork-thumb" src="${escapeHtml(deck.artwork.dataUrl)}" alt="" />` : '<div class="artwork-thumb empty"></div>';
-  const liveBadgeHtml = deck.stateClass === 'playing' ? '<b class="live-chip">LIVE</b>' : '';
-  const masterBadgeHtml = deck.isMaster ? '<b class="master-chip">MASTER</b>' : '';
+  const liveBadgeHtml = deck.stateClass === 'playing' ? '<b class="live-chip">播出</b>' : '';
+  const masterBadgeHtml = deck.isMaster ? '<b class="master-chip">主控</b>' : '';
   const ltcSourceMode = readLtcSourceMode();
   const deckLtcSource = `deck-${deck.id}`;
   const ltcActive = ltcSourceMode === deckLtcSource;
@@ -971,19 +971,19 @@ function renderDeckCard(deck, index) {
   ].filter(Boolean).join(' ');
   const ltcDisabled = deck.stateClass === 'offline' && !ltcActive ? ' disabled' : '';
   const ltcTitle = ltcActive
-    ? '当前 Output M / LTC 固定到这个 Deck，点击恢复自动'
-    : `把 Output M / LTC 固定到 Deck ${deck.id}`;
+    ? '当前主输出时间码固定到这个播放台，点击恢复自动'
+    : `把主输出时间码固定到 ${deck.id} 号台`;
 
   return `
     <article class="deck-card state-${escapeHtml(deck.stateClass)} ${deck.isMaster ? 'master' : ''}">
       <div class="deck-topline">
         <div class="deck-identity">
-          <span>DECK ${escapeHtml(deck.id)}</span>
+          <span>台 ${escapeHtml(deck.id)}</span>
           ${liveBadgeHtml}
         </div>
         <div class="deck-alerts">
           ${masterBadgeHtml}
-          <button class="${escapeHtml(ltcClass)}" type="button" data-ltc-source="${escapeHtml(deckLtcSource)}" title="${escapeHtml(ltcTitle)}"${ltcDisabled}>${ltcActive ? 'M LTC' : 'LTC'}</button>
+          <button class="${escapeHtml(ltcClass)}" type="button" data-ltc-source="${escapeHtml(deckLtcSource)}" title="${escapeHtml(ltcTitle)}"${ltcDisabled}>${ltcActive ? '主时间码' : '时间码'}</button>
           <strong title="${escapeHtml(deck.statusName)}">${escapeHtml(deck.stateBadge)}</strong>
         </div>
       </div>
@@ -1254,8 +1254,8 @@ function timeToWaveformX(timeMs, totalMs, width, viewport) {
 }
 
 function drawHotCueMarker(context, x, width, height, color, label, isLoop) {
-  const safeLabel = String(label || '').slice(0, 2) || 'H';
-  const badgeText = isLoop ? `${safeLabel} LOOP` : safeLabel;
+  const safeLabel = String(label || '').slice(0, 2) || '热';
+  const badgeText = isLoop ? `${safeLabel} 循环` : safeLabel;
   context.save();
   context.shadowColor = hexToRgba(color, 0.75);
   context.shadowBlur = 8;
@@ -1267,7 +1267,7 @@ function drawHotCueMarker(context, x, width, height, color, label, isLoop) {
   context.stroke();
   context.shadowBlur = 0;
   context.font = '700 11px system-ui, sans-serif';
-  const badgeWidth = Math.max(isLoop ? 42 : 24, Math.ceil(context.measureText(badgeText).width) + 12);
+  const badgeWidth = Math.max(isLoop ? 52 : 24, Math.ceil(context.measureText(badgeText).width) + 12);
   const badgeHeight = 18;
   const badgeX = Math.max(3, Math.min(width - badgeWidth - 3, x - Math.round(badgeWidth / 2)));
   context.fillStyle = color;
@@ -1299,7 +1299,7 @@ function drawMemoryCueMarker(context, x, width, height, color, isLoop) {
   context.lineTo(x + 6, 11);
   context.closePath();
   context.fill();
-  const label = isLoop ? 'Loop' : 'Cue';
+  const label = isLoop ? '循环' : '提示';
   context.font = '700 10px system-ui, sans-serif';
   context.fillText(label, Math.min(width - 30, Math.max(4, x + 7)), 8);
   context.restore();
@@ -1399,9 +1399,9 @@ function clampRatio(ratio) {
 }
 
 function waveformStyleLabel(waveform) {
-  if (waveform?.style === 'three-band') return '3Band';
-  if (waveform?.style === 'rgb') return 'RGB';
-  if (waveform?.style === 'blue') return 'Blue';
+  if (waveform?.style === 'three-band') return '三频段';
+  if (waveform?.style === 'rgb') return '彩色';
+  if (waveform?.style === 'blue') return '蓝色';
   return '';
 }
 
@@ -1716,12 +1716,12 @@ function statusNameZh(value) {
     Looping: '循环中',
     Paused: '暂停',
     Idle: '空闲',
-    'Cue Down': '按下Cue',
+    'Cue Down': '按下提示点',
     'Platter Down': '按下盘面',
     FFWD: '快进',
     FFRV: '快退',
     Hold: '保持',
-    Cued: 'Cue就绪',
+    Cued: '提示点就绪',
     Loading: '载入中',
     Empty: '空',
     Stopped: '停止'

@@ -195,12 +195,12 @@ class LtcDemoOutput {
         beatInMeasure: timing.beatInMeasure || null,
         lastSeenAt: new Date().toISOString()
       });
-      this.state.lastError = 'LTC Demo: 等待有效 Deck 时间';
+      this.state.lastError = 'LTC Demo: 等待有效播放台时间';
       return this.getState();
     }
     const elapsedMs = Number(timing.elapsedMs);
     if (!Number.isFinite(elapsedMs)) {
-      this.state.lastError = 'LTC Demo: 等待有效 Deck 时间';
+      this.state.lastError = 'LTC Demo: 等待有效播放台时间';
       return this.getState();
     }
 
