@@ -7,87 +7,128 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="view-monitor">
-    <div class="app-shell">
+    <div class="app-shell" id="appShell">
       <header class="top-bar">
         <div class="brand-block">
-          <span class="brand-mark">PDL</span>
-          <div>
-            <p>PRO DJ LINK</p>
-            <h1>实时监看</h1>
-            <span class="brand-credit">Created by PROcrush</span>
-          </div>
+          <img src="../../build/icons/mark.svg" width="35" height="35" alt="" />
+          <div><h1>PRO DJ LINK</h1><span class="brand-credit">Created by PROcrush</span></div>
         </div>
-
-        <div id="masterWatch" class="master-watch">
-          <span>主控状态</span>
-          <strong>等待 MASTER</strong>
-        </div>
-
-        <div class="control-strip">
-          <select id="interfaceSelect"></select>
-          <select id="layoutSelect" class="layout-select">
-            <option value="auto">自动布局</option>
-            <option value="left-right">左右布局</option>
-            <option value="top-bottom">上下布局</option>
-          </select>
-          <select id="waveformModeSelect" class="waveform-mode-select">
-            <option value="auto">自动波形</option>
-            <option value="three-band">3Band</option>
-            <option value="rgb">RGB</option>
-            <option value="blue">Blue</option>
-          </select>
-          <select id="waveformViewSelect" class="waveform-view-select">
-            <option value="overview">总览</option>
-            <option value="follow">跟随</option>
-          </select>
-        </div>
-
+        <nav aria-label="功能">
+          <button id="monitorNavButton" class="is-active" aria-current="page">
+            <svg viewBox="0 0 24 24"><path d="M3 10V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4m0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2M9 21h6M12 18v3M2 12h5l2-4 4 8 3-5 1 1h5"/></svg>实时监看
+          </button>
+          <button id="healthNavButton">
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/></svg>设备诊断
+          </button>
+          <button id="advancedNavButton">
+            <svg viewBox="0 0 24 24"><path d="M5 3v3m0 5v10M12 3v10m0 5v3M19 3v5m0 5v8"/><circle cx="5" cy="8.5" r="2.5"/><circle cx="12" cy="15.5" r="2.5"/><circle cx="19" cy="10.5" r="2.5"/></svg>输出设置
+          </button>
+        </nav>
         <div class="transport-strip">
           <span id="statusPill" class="status-pill idle">未监听</span>
-          <button id="startButton" class="primary-button" type="button">开始</button>
-          <button id="forceRefreshButton" class="tool-button" type="button" title="重新读取当前曲目的曲库、波形、Cue 和 Beatgrid">刷新</button>
-          <button id="stopButton" class="tool-button" type="button">停止</button>
-          <button id="advancedNavButton" class="tool-button settings-button" type="button">高级</button>
+          <button id="passiveButton" class="caution" title="立即停止虚拟播放器和所有曲库请求，保留监听与输出" hidden>切回被动</button>
+          <button id="stopButton" class="stop" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>停止监听</button>
         </div>
       </header>
 
-      <div class="web-address-bar">
-        <span>Web Console</span>
-        <strong id="webAddressText">http://127.0.0.1:7072/</strong>
-      </div>
-
-      <div class="content-views">
-        <main class="monitor-surface">
-          <section id="deckGrid" class="deck-grid"></section>
-        </main>
-
-        <section id="advancedPage" class="advanced-page" aria-label="高级控制">
-          <div class="advanced-head">
-            <div>
-              <p>PRO DJ LINK SETUP</p>
-              <h2>高级控制</h2>
+      <main class="monitor-surface">
+        <div class="connection">
+          <div class="setup">
+            <div class="intro">
+              <h2>连接 DJ 设备</h2>
+              <p>用网线将电脑接入碟机所在的交换机，选择对应网卡。</p>
             </div>
-            <button id="monitorNavButton" class="tool-button" type="button">返回监看</button>
+            <label class="field" for="interfaceSelect">监听网卡</label>
+            <div class="adapter">
+              <select id="interfaceSelect" aria-label="监听网卡"></select>
+              <button id="refreshInterfaces" class="square" title="重新获取本机网卡列表" aria-label="刷新网卡">
+                <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/></svg>
+              </button>
+            </div>
+            <label class="field" for="monitorModeSelect">监看模式</label>
+            <select id="monitorModeSelect" aria-label="监看模式" aria-describedby="linkStatus">
+              <option value="passive" selected>被动监听</option>
+              <option id="fullModeOption" value="full" disabled>完整监看</option>
+            </select>
+            <p id="linkStatus" role="status">只接收广播，曲名、波形和时间可能缺失。</p>
+            <button id="startButton" class="primary-button" type="button">
+              <svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>开始监听
+            </button>
           </div>
+          <figure class="diagram">
+            <img src="./link-diagram.svg" alt="碟机和调音台通过网线连接到同一台交换机" />
+            <figcaption>PRO DJ LINK <span> / </span> 有线连接示意</figcaption>
+          </figure>
+          <div class="deck-controls">
+            <div id="masterWatch" class="master-watch"><strong>等待 MASTER</strong></div>
+            <select id="layoutSelect" aria-label="布局">
+              <option value="auto">自动布局</option>
+              <option value="left-right">左右布局</option>
+              <option value="top-bottom">上下布局</option>
+            </select>
+            <select id="waveformModeSelect" aria-label="波形样式">
+              <option value="auto">自动波形</option>
+              <option value="three-band">3Band</option>
+              <option value="rgb">RGB</option>
+              <option value="blue">Blue</option>
+            </select>
+            <select id="waveformViewSelect" aria-label="波形视图">
+              <option value="overview">总览</option>
+              <option value="follow">跟随</option>
+            </select>
+            <button id="forceRefreshButton" type="button" disabled title="完整监看就绪后可重新读取曲目信息">刷新曲库</button>
+          </div>
+        </div>
+        <section id="deckGrid" class="deck-grid" aria-label="碟机"></section>
+        <div id="listening" class="listening" hidden>
+          <img src="./link-diagram.svg" alt="有线连接示意" />
+          <h2>正在等待设备广播</h2>
+          <p>请确认碟机已开机，电脑和碟机已连接同一网络。</p>
+        </div>
+      </main>
 
+      <section id="healthPage" class="health-page page" aria-labelledby="healthTitle">
+        <div class="page-inner">
+          <div class="page-head">
+            <div><h2 id="healthTitle">设备诊断</h2><p>仅统计本次监听收到的数据和曲库请求。导出不含 IP、MAC 地址或曲名。</p></div>
+            <button id="exportHealth"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出诊断</button>
+          </div>
+          <dl class="health-metrics" id="healthMetrics"></dl>
+          <div class="health-columns">
+            <section class="panel"><h3>设备列表</h3><div id="deviceList"></div></section>
+            <section class="panel"><h3>最近事件</h3><div id="eventList"></div></section>
+          </div>
+        </div>
+      </section>
+
+      <section id="advancedPage" class="advanced-page page" aria-label="输出设置">
+        <div class="page-inner">
+          <div class="page-head"><div><h2>输出设置</h2><p>调整网页监看、波形与舞台同步。监听期间修改设置会实时应用。</p></div></div>
           <div class="advanced-grid">
             <section class="advanced-panel">
               <div class="panel-title">
                 <span>Network</span>
-                <strong>网络 / Web</strong>
+                <strong>网络服务</strong>
               </div>
               <div class="settings-row">
                 <span>Web Console</span>
                 <label class="web-pill" title="Web Console 监看端口；默认仅本机浏览器可访问">
-                  <span>WEB</span>
-                  <input id="webConsolePort" class="web-port" type="number" min="1024" max="65535" value="7072" />
+
+                  <input id="webConsolePort" aria-label="网页监看端口" class="web-port" type="number" min="1024" max="65535" value="7072" />
                 </label>
               </div>
               <div class="settings-row">
-                <span>可信局域网</span>
+                <label for="websocketToggle">WebSocket</label>
+                <div class="web-pill">
+                  <input id="websocketToggle" type="checkbox" checked />
+                  <input id="websocketPort" aria-label="WebSocket 端口" type="number" min="1024" max="65535" value="7071" />
+                </div>
+              </div>
+              <div class="settings-row">
+                <span>网页监看</span>
                 <label class="toggle-pill" title="仅在可信网络开启；开启后同一局域网设备可访问 Web Console">
                   <input id="webConsoleLanToggle" type="checkbox" />
-                  <span>允许 LAN 访问</span>
+                  <span>允许局域网访问</span>
                 </label>
               </div>
             </section>
@@ -100,10 +141,12 @@
               <label class="range-pill">
                 <span>波形高度</span>
                 <input id="waveformHeightScale" type="range" min="70" max="150" value="100" />
+                <output id="waveformHeightScaleValue" for="waveformHeightScale">100%</output>
               </label>
               <label class="range-pill">
                 <span>波形亮度</span>
                 <input id="waveformBrightness" type="range" min="70" max="150" value="100" />
+                <output id="waveformBrightnessValue" for="waveformBrightness">100%</output>
               </label>
             </section>
 
@@ -112,31 +155,24 @@
                 <span>Output</span>
                 <strong>输出同步</strong>
               </div>
-              <div class="settings-row">
+              <div hidden>
                 <span>Pioneer</span>
-                <div class="pioneer-sync-control" title="当前根基路线：Virtual CDJ + PRO DJ LINK 被动读取；Bridge / TCNet 输出禁用">
+                <div class="pioneer-sync-control" title="仅完整监看使用 Virtual CDJ。Bridge 和 TCNet 输出已禁用。">
                   <select id="arenaPioneerMode" class="pioneer-sync-select" disabled>
-                    <option value="off">Virtual CDJ</option>
+                    <option value="off">PRO DJ LINK</option>
                   </select>
                   <button id="officialBridgeButton" class="tool-button" type="button" disabled hidden>Bridge 禁用</button>
                   <span id="officialBridgeStatus" class="bridge-status ready">Bridge / TCNet 禁用</span>
                 </div>
               </div>
               <div class="settings-row">
-                <span>TCNet 抓包</span>
-                <div class="capture-pill">
-                  <span id="tcnetCaptureStatus" class="capture-count">0 包</span>
-                  <button id="tcnetCaptureButton" class="tool-button" type="button" title="导出 Arena / PRO DJ LINK Bridge / ShowKontrol 的 TCNet 抓包 JSONL">导出抓包</button>
-                </div>
-              </div>
-              <div class="settings-row">
-                <span>OSC</span>
-                <label class="osc-pill">
+                <label for="oscToggle">OSC</label>
+                <div class="osc-pill">
                   <input id="oscToggle" type="checkbox" />
-                  <span>OSC</span>
-                  <input id="oscHost" class="osc-host" type="text" value="127.0.0.1" />
-                  <input id="oscPort" class="osc-port" type="number" min="1" max="65535" value="9000" />
-                </label>
+
+                  <input id="oscHost" aria-label="OSC 目标地址" class="osc-host" type="text" value="127.0.0.1" />
+                  <input id="oscPort" aria-label="OSC 端口" class="osc-port" type="number" min="1" max="65535" value="9000" />
+                </div>
               </div>
               <div class="settings-row">
                 <span>Arena</span>
@@ -152,9 +188,9 @@
               </div>
               <div class="settings-row">
                 <span>Output M</span>
-                <label class="ltc-demo-pill" title="把 Output M 的源 Deck 转成音频 LTC，通过虚拟声卡送给 Arena SMPTE 输入">
+                <div class="ltc-demo-pill" title="把 Output M 的源 Deck 转成音频 LTC，通过虚拟声卡送给 Arena SMPTE 输入">
                   <input id="ltcDemoToggle" type="checkbox" />
-                  <span>LTC</span>
+                  <label for="ltcDemoToggle">LTC</label>
                   <select id="ltcSourceMode" class="ltc-source-select" title="Output M 时间码源">
                     <option value="auto" selected>自动</option>
                     <option value="deck-1">D1</option>
@@ -163,81 +199,62 @@
                     <option value="deck-4">D4</option>
                   </select>
                   <input id="ltcManualRouteToggle" type="checkbox" title="手动路由：系统默认输出与 Arena Audio Input 已连接到同一虚拟声卡" />
-                  <span>手动</span>
+                  <label for="ltcManualRouteToggle">手动路由</label>
                   <input id="ltcDemoConfigureArena" type="checkbox" checked title="自动把目标 Clip 切到 SMPTE 输入并连接" />
-                  <span>SMPTE</span>
+                  <label for="ltcDemoConfigureArena">SMPTE</label>
                   <select id="ltcDemoSmpteInput" class="ltc-smpte-select" title="Arena SMPTE 输入">
                     <option value="SMPTE 1">1</option>
                     <option value="SMPTE 2" selected>2</option>
                   </select>
+                  <label for="ltcDemoSeconds">分段 (s)</label>
                   <input id="ltcDemoSeconds" class="ltc-seconds" type="number" min="5" max="600" value="60" title="每段 LTC 音频秒数" />
                   <span>补偿</span>
                   <input id="ltcOffsetMs" class="ltc-offset" type="number" min="-1000" max="1000" step="10" value="0" title="LTC 延迟补偿 ms：视频慢填正数，视频快填负数" />
                   <span>ms</span>
                   <span id="ltcDemoStatus" class="ltc-demo-status">待机</span>
-                </label>
+                </div>
               </div>
-              <label class="arena-pill" title="通过 Resolume Webserver 8080，同步当前 MASTER / ON AIR / 正在播放 Deck 的 BPM 与拍点，不连续拖动素材播放头">
+              <div class="settings-row"><span>Resolume</span>
+              <div class="arena-pill" title="通过 Resolume Webserver 8080，同步当前 MASTER / ON AIR / 正在播放 Deck 的 BPM 与拍点，不连续拖动素材播放头">
                 <input id="arenaTimecodeToggle" type="checkbox" />
-                <span>Arena BPM 备用</span>
+                <label for="arenaTimecodeToggle">Arena BPM 备用</label>
+                <label for="arenaLayer">图层</label>
                 <input id="arenaLayer" class="arena-number" type="number" min="1" max="999" value="1" title="Arena Layer" />
+                <label for="arenaClip">片段</label>
                 <input id="arenaClip" class="arena-number" type="number" min="1" max="999" value="1" title="Arena Clip" />
-                <select id="timecodeFps" class="timecode-fps" title="时间码帧率">
+                <select id="timecodeFps" aria-label="时间码帧率" class="timecode-fps" title="时间码帧率">
                   <option value="25">25fps</option>
                   <option value="24">24fps</option>
                   <option value="30">30fps</option>
                 </select>
-              </label>
+              </div></div>
+              <div class="settings-row">
+                <span>TCNet 抓包（实验）</span>
+                <div class="capture-pill">
+                  <span id="tcnetCaptureStatus" class="capture-count">0 包</span>
+                  <button id="tcnetCaptureButton" class="tool-button" type="button" title="导出 Arena / PRO DJ LINK Bridge / ShowKontrol 的 TCNet 抓包（实验） JSONL">导出原始抓包</button>
+                </div>
+              </div>
             </section>
           </div>
 
           <input id="tcnetToggle" type="checkbox" checked hidden />
           <input id="tcnetNodeToggle" type="checkbox" hidden />
-          <input id="virtualCdjToggle" type="checkbox" hidden />
           <input id="virtualCdjId" class="hidden-input" type="number" min="1" max="15" value="7" />
           <input id="tcnetUnicastPort" class="hidden-input" type="number" min="1024" max="65535" value="65024" />
-          <input id="websocketPort" class="hidden-input" type="number" min="1024" max="65535" value="7071" />
-          <input id="websocketToggle" type="checkbox" checked hidden />
+
           <button id="waveformLogButton" class="tool-button hidden-input" type="button" title="导出每次波形加载失败的诊断日志">日志</button>
           <button id="exportButton" class="tool-button hidden-input" type="button">导出</button>
           <button id="clearLogButton" class="tool-button ghost hidden-input" type="button">清空</button>
-        </section>
-      </div>
-    </div>
+        </div>
+      </section>
 
-    <div class="sr-only">
-      <span id="interfaceAddress">全部 IPv4</span>
-      <span id="interfaceMac">-</span>
-      <span id="totalPackets">0</span>
-      <span id="validPackets">0</span>
-      <span id="invalidPackets">0</span>
-      <span id="count50000">0</span>
-      <span id="count50001">0</span>
-      <span id="count50002">0</span>
-      <span id="count50004">0</span>
-      <span id="count60000">0</span>
-      <span id="count60001">0</span>
-      <span id="count65024">0</span>
-      <span id="deviceCount">0</span>
-      <span id="statusCount">0</span>
-      <span id="mediaCount">0</span>
-      <span id="tcnetNodeCount">0</span>
-      <span id="layerCount">0</span>
-      <span id="wsClients">0</span>
-      <span id="masterDevice">-</span>
-      <span id="bridgeStatus">-</span>
-      <span id="waveformStatus">-</span>
-      <span id="deckClock">--:--:--</span>
-      <span id="timelineStrips"></span>
-      <span id="waveformGrid"></span>
-      <span id="layersTable"></span>
-      <span id="devicesTable"></span>
-      <span id="tcnetNodesTable"></span>
-      <span id="metadataTable"></span>
-      <span id="mediaTable"></span>
-      <span id="eventsTable"></span>
+      <footer>
+        <div class="link-summary"><span id="footerStatus">监听未启动</span><span id="webAddressText"></span></div>
+        <div class="counters" id="counters"></div>
+      </footer>
     </div>
-
+    <div hidden><span id="interfaceAddress"></span><span id="interfaceMac"></span></div>
     <script src="./renderer.js"></script>
   </body>
 </html>

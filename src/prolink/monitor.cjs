@@ -1,3 +1,4 @@
+const {isIPv4} = require('node:net');
 const dgram = require('node:dgram');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -5,8 +6,10 @@ const {EventEmitter} = require('node:events');
 const {PORTS, parsePacket} = require('./parser.cjs');
 const {BridgeService} = require('./bridge.cjs');
 const {TCNET_PORTS, parseTcnetPacket, makeOptInPacket, makeRequestPacket} = require('./tcnet.cjs');
-const {VirtualCdjProbe} = require('./virtualCdj.cjs');
-const {requestTrackData, requestTrackCues} = require('./dbserver.cjs');
+const {VirtualCdjProbe, isFlexiblePlayer} = require('./virtualCdj.cjs');
+const {LinkHealth} = require('./linkHealth.cjs');
+const {TrackQueue} = require('./trackQueue.cjs');
+const {requestTrackData} = require('./dbserver.cjs');
 const {computeDeckTiming} = require('./timing.cjs');
 
 const MAX_EVENTS = 120;
@@ -18,16 +21,13 @@ const WATCHDOG_STATE_EMIT_INTERVAL_MS = 1000;
 const LIVE_WAVEFORM_POINT_LIMIT = 2200;
 const HEAVY_STATE_RESEND_INTERVAL_MS = 2000;
 const DB_REQUEST_TIMEOUT_MS = 6500;
-const DB_TRACK_DEBOUNCE_MS = 350;
-const DB_RETRY_MS = 10000;
-const DB_PENDING_STALE_MS = 9000;
 const PROLINK_CONNECTION_STALE_MS = 10000;
 const TCNET_REQUEST_TYPES = [2, 4, 12, 16, 32];
 const TCNET_REQUEST_LAYERS = [1, 2, 3, 4];
 const TCNET_PASSIVE_UNICAST_PORTS = [TCNET_PORTS.bridgeUnicast, TCNET_PORTS.defaultUnicast];
 
 class ProLinkMonitor extends EventEmitter {
-  constructor() {
+  constructor({readTrack = requestTrackData} = {}) {
     super();
     this.running = false;
     this.stopping = false;
@@ -66,20 +66,18 @@ class ProLinkMonitor extends EventEmitter {
     this.tcnetStartedAtMs = null;
     this.tcnetSeq = 0;
     this.requestedTcnetKeys = new Set();
-      this.dbTrackKeys = new Set();
-      this.dbPendingKeys = new Set();
-      this.dbPendingStartedAt = new Map();
-      this.dbFailedAt = new Map();
-      this.dbRequests = new Map();
-      this.dbCueKeys = new Set();
-      this.dbCuePendingKeys = new Set();
-      this.dbCuePendingStartedAt = new Map();
-      this.dbCueFailedAt = new Map();
-      this.dbRequestTimers = new Map();
-      this.heavyRevision = 0;
-      this.lastEmittedHeavyRevision = -1;
-      this.lastHeavyStateEmittedAt = 0;
-      this.outputReconfigurePromise = Promise.resolve();
+    this.dbRequests = new Map();
+    this.linkHealth = new LinkHealth();
+    this.trackQueue = new TrackQueue(
+      readTrack,
+      (...args) => this.handleTrackRead(...args),
+      (id, key) => this.isCurrentDbTrackData(this.statuses.get(id), key)
+    );
+    this.linkWarning = '';
+    this.heavyRevision = 0;
+    this.lastEmittedHeavyRevision = -1;
+    this.lastHeavyStateEmittedAt = 0;
+    this.outputReconfigurePromise = Promise.resolve();
   }
 
   async start(options = {}) {
@@ -97,19 +95,26 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   async performStart(options = {}) {
+    const full = options.monitorMode === 'full' && options.interfaceId && options.interfaceId !== 'all'
+      && options.virtualCdjEnabled !== false && options.interfaceAddress && options.interfaceAddress !== '0.0.0.0';
+    this.linkWarning = '';
     this.options = {
+      monitorMode: full ? 'full' : 'passive',
+      waveformMode: normalizeWaveformMode(options.waveformMode),
+      interfaceNetmask: options.interfaceNetmask || '',
       interfaceId: options.interfaceId || 'all',
       interfaceAddress: options.interfaceAddress || '0.0.0.0',
       interfaceMac: options.interfaceMac || '',
       tcnetEnabled: Boolean(options.tcnetEnabled),
       tcnetNodeEnabled: Boolean(options.tcnetNodeEnabled),
       tcnetUnicastPort: Number(options.tcnetUnicastPort || TCNET_PORTS.defaultUnicast),
-      virtualCdjEnabled: Boolean(options.virtualCdjEnabled),
+      virtualCdjEnabled: Boolean(full),
       virtualCdjId: clampNumber(options.virtualCdjId, 1, 15, 7),
       ...normalizeOutputOptions(options)
     };
     this.startedAt = new Date().toISOString();
     this.packetCounters = emptyCounters();
+    this.linkHealth.reset();
     this.devices.clear();
     this.statuses.clear();
     this.mediaSlots.clear();
@@ -125,19 +130,11 @@ class ProLinkMonitor extends EventEmitter {
     this.events = [];
     this.errors = [];
     this.requestedTcnetKeys.clear();
-      this.dbTrackKeys.clear();
-      this.dbPendingKeys.clear();
-      this.dbPendingStartedAt.clear();
-      this.dbFailedAt.clear();
-      this.dbRequests.clear();
-      this.clearDbRequestTimers();
-      this.heavyRevision = 0;
-      this.lastEmittedHeavyRevision = -1;
-      this.lastHeavyStateEmittedAt = 0;
-      this.dbCueKeys.clear();
-      this.dbCuePendingKeys.clear();
-      this.dbCuePendingStartedAt.clear();
-      this.dbCueFailedAt.clear();
+    this.trackQueue.clear();
+    this.dbRequests.clear();
+    this.heavyRevision = 0;
+    this.lastEmittedHeavyRevision = -1;
+    this.lastHeavyStateEmittedAt = 0;
     this.tcnetStartedAtMs = Date.now();
     this.tcnetSeq = 0;
     this.timingValidity.clear();
@@ -148,6 +145,7 @@ class ProLinkMonitor extends EventEmitter {
       if (this.stopRequested) throw monitorStartCancelled();
       await this.bridge.start(this.buildBridgeOptions(this.options));
       if (this.stopRequested) throw monitorStartCancelled();
+      this.linkHealth.event('info', full ? '开始完整监看，等待设备广播' : '开始被动监听');
       this.startVirtualCdjProbe();
       this.startTcnetNode();
       this.running = true;
@@ -162,6 +160,7 @@ class ProLinkMonitor extends EventEmitter {
 
   async stop() {
     if (this.stopPromise) return this.stopPromise;
+    if (this.running) this.linkHealth.event('info', '已停止监听');
     this.stopRequested = true;
     this.running = false;
     this.stopping = true;
@@ -183,10 +182,11 @@ class ProLinkMonitor extends EventEmitter {
 
   async performStop() {
     this.stopTimingWatchdog();
-    await this.outputReconfigurePromise.catch(() => {});
     this.stopTcnetNode();
-    if (this.virtualCdj) this.virtualCdj.stop();
+    this.trackQueue.clear();
+    this.virtualCdj?.stop();
     this.virtualCdj = null;
+    await this.outputReconfigurePromise.catch(() => {});
     let bridgeStopError = null;
     try {
       await this.bridge.stop();
@@ -194,7 +194,6 @@ class ProLinkMonitor extends EventEmitter {
       bridgeStopError = error;
       this.errors.push({timestamp: new Date().toISOString(), port: 'outputs', message: error.message});
     }
-    this.clearDbRequestTimers();
 
     const sockets = Array.from(this.sockets.values());
     this.sockets.clear();
@@ -251,7 +250,8 @@ class ProLinkMonitor extends EventEmitter {
       } else {
         await this.bridge.start(this.buildBridgeOptions(nextOptions));
       }
-      this.options = nextOptions;
+      // An in-flight output change must not undo a protection or waveform change.
+      Object.assign(this.options, normalizeOutputOptions(nextOptions));
       this.emitState();
       return this.getVjState();
     } catch (error) {
@@ -377,25 +377,38 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   forceRefresh() {
-    let refreshed = 0;
-    for (const status of this.statuses.values()) {
-      const deviceId = Number(status?.deviceId || 0);
-      if (!deviceId || deviceId > 4 || !trackReferenceKey(status)) continue;
-      const sourceDevice = this.devices.get(status.trackDeviceId) || this.devices.get(status.deviceId);
-      const host = sourceDevice?.ip || status.source;
-      const key = dbTrackDataKey(status, host);
+    return {refreshed: this.scheduleDbTrackData(true)};
+  }
 
-      const timerEntry = this.dbRequestTimers.get(deviceId);
-      if (timerEntry?.timer) clearTimeout(timerEntry.timer);
-      this.dbRequestTimers.delete(deviceId);
-
-      this.clearDeckTrackData(deviceId);
-      this.clearDbStateForDeck(deviceId, key);
-      this.requestDbTrackData(status);
-      refreshed += 1;
+  setWaveformMode(mode) {
+    const next = normalizeWaveformMode(mode);
+    if (this.options.waveformMode !== next) {
+      this.options.waveformMode = next;
+      this.scheduleDbTrackData();
     }
-    this.scheduleEmit();
-    return {refreshed};
+    return this.getVjState();
+  }
+
+  goPassive(reason = '') {
+    if (!this.running && !this.startPromise && !this.options.virtualCdjEnabled) return this.getVjState();
+    this.virtualCdj?.stop();
+    this.options.monitorMode = 'passive';
+    this.options.virtualCdjEnabled = false;
+    this.trackQueue.clear();
+    this.linkWarning = reason;
+    this.linkHealth.event(reason ? 'warn' : 'info', reason || '已切回被动监听，停止主动读取');
+    this.emitState();
+    return this.getVjState();
+  }
+
+  getLinkStatus() {
+    const probe = this.virtualCdj?.getState();
+    if (!this.running || !probe?.enabled) {
+      return {mode: 'passive', ready: !this.linkWarning, message: this.linkWarning || '只接收广播，曲名、波形和时间可能缺失。'};
+    }
+    let message = probe.reason || `完整监看 · 虚拟碟机 ${probe.deviceId} 号`;
+    if (this.trackQueue.paused) message = '部分曲库连续无响应，已暂停读取。请在 30 秒后手动刷新。';
+    return {mode: 'full', ready: probe.ready, message};
   }
 
   async exportJson(filePath) {
@@ -421,6 +434,8 @@ class ProLinkMonitor extends EventEmitter {
     const waveformPointLimit = normalizeLimit(options.waveformPointLimit, 0);
     return {
       running: this.running,
+      linkStatus: this.getLinkStatus(),
+      linkHealth: this.linkHealth.snapshot(this),
       startedAt: this.startedAt,
       options: this.options,
       packetCounters: this.packetCounters,
@@ -465,6 +480,8 @@ class ProLinkMonitor extends EventEmitter {
     return {
       profile: 'vj',
       running: this.running,
+      linkStatus: this.getLinkStatus(),
+      linkHealth: this.linkHealth.snapshot(this),
       startedAt: this.startedAt,
       heavyRevision: this.heavyRevision,
       interface: {
@@ -543,7 +560,7 @@ class ProLinkMonitor extends EventEmitter {
           const cueList = dataMatchesDeckTrack(rawCues, status) ? slimCueList(rawCues) : null;
           const matchingBeatGrid = dataMatchesDeckTrack(rawBeatGrid, status) ? rawBeatGrid : null;
           const beatGrid = includeHeavy && matchingBeatGrid ? slimBeatGrid(matchingBeatGrid) : null;
-          const dbRequest = slimDbRequest(dbRequestByDeck.get(id));
+          const dbRequest = trackReferenceKey(status) ? slimDbRequest(dbRequestByDeck.get(id)) : null;
           const totalMs = firstNumber(
             status.trackLengthMs,
             status.totalTimeMs,
@@ -668,6 +685,11 @@ class ProLinkMonitor extends EventEmitter {
       localPort === TCNET_PORTS.sync ||
       localPort === tcnetUnicastPort ||
       TCNET_PASSIVE_UNICAST_PORTS.includes(localPort);
+    if (!isTcnet) {
+      const {interfaceAddress, interfaceNetmask} = this.options;
+      if (interfaceNetmask && !sameSubnet(remote.address, interfaceAddress, interfaceNetmask)) return;
+      if (localPort === PORTS.announce) this.virtualCdj?.handlePacket(message, remote);
+    }
     const packet = isTcnet ? parseTcnetPacket(message, {
       localPort,
       address: remote.address,
@@ -677,6 +699,13 @@ class ProLinkMonitor extends EventEmitter {
       address: remote.address,
       sourcePort: remote.port
     });
+
+    if (!isTcnet && remote.address === this.options.interfaceAddress) {
+      // Other software on this host may occupy a player ID. Never count it
+      // as a physical deck or give its traffic to the database reader.
+      this.virtualCdj?.reserve(packet.status?.deviceId || packet.beat?.deviceId);
+      return;
+    }
 
     this.packetCounters.total += 1;
     this.packetCounters.byPort[String(localPort)] = (this.packetCounters.byPort[String(localPort)] || 0) + 1;
@@ -688,6 +717,10 @@ class ProLinkMonitor extends EventEmitter {
       this.updateTcnet(packet);
     }
     else {
+      this.linkHealth.observePacket(packet);
+      if (packet.valid && this.virtualCdj?.enabled) {
+        this.reservePlaybackIds(packet.status || packet.beat);
+      }
       if (packet.device) this.upsertDevice(packet.device, packet);
       if (packet.status) this.upsertStatus(packet.status, packet);
       if (packet.beat) this.upsertBeat(packet.beat, packet);
@@ -700,14 +733,14 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   upsertDevice(device, packet) {
-    this.devices.set(device.id, {
-      ...device,
-      lastSeen: packet.timestamp,
-      source: packet.source
-    });
-    for (const status of this.statuses.values()) {
-      if (Number(status.trackDeviceId || status.deviceId) === Number(device.id)) this.scheduleDbTrackData(status);
+    // Never follow a database address different from the announcing peer.
+    if (device.ip !== packet.source) return;
+    const old = this.devices.get(device.id);
+    if (old && old.ip !== device.ip && isRecentProlinkRecord(old) && device.id >= 1 && device.id <= 6) {
+      this.virtualCdj?.withdraw('发现重复的实体播放器编号，已转为只监听');
     }
+    this.devices.set(device.id, {...device, lastSeen: packet.timestamp, source: packet.source});
+    this.scheduleDbTrackData();
   }
 
   upsertStatus(status, packet) {
@@ -719,17 +752,19 @@ class ProLinkMonitor extends EventEmitter {
     if (trackChanged) {
       this.timingValidity.delete(status.deviceId);
       this.clearDeckTrackData(status.deviceId);
+      this.dbRequests.delete(status.deviceId);
     }
     this.statuses.set(status.deviceId, {
       ...base,
       ...status,
+      lastStatusSeen: packet.timestamp,
       beatLastSeen: chooseBeatLastSeen(base, status, packet.timestamp),
       lastSeen: packet.timestamp,
       source: packet.source
     });
     const next = this.statuses.get(status.deviceId);
     this.publishCanonicalStatus(next);
-    this.scheduleDbTrackData(next);
+    this.scheduleDbTrackData();
   }
 
   upsertBeat(beat, packet) {
@@ -755,7 +790,6 @@ class ProLinkMonitor extends EventEmitter {
     };
     this.statuses.set(beat.deviceId, next);
     this.publishCanonicalStatus(next);
-    this.scheduleDbTrackData(next);
   }
 
   publishCanonicalStatus(status, nowMs = Date.now()) {
@@ -800,6 +834,7 @@ class ProLinkMonitor extends EventEmitter {
     const periodicStateDue = hasLiveRecords && nowMs - this.lastWatchdogStateEmittedAt >= WATCHDOG_STATE_EMIT_INTERVAL_MS;
     if (timingChanged || periodicStateDue) {
       this.lastWatchdogStateEmittedAt = nowMs;
+      this.scheduleDbTrackData();
       this.emitState();
     }
   }
@@ -844,281 +879,117 @@ class ProLinkMonitor extends EventEmitter {
     return timing;
   }
 
-  requestDbTrackData(status) {
-    if (!status?.trackId || !status.trackDeviceId || !status.trackSlot || !status.trackType) return;
-    const sourceDevice = this.devices.get(status.trackDeviceId) || this.devices.get(status.deviceId);
-    const host = sourceDevice?.ip || status.source;
-    if (!host) return;
+  scheduleDbTrackData(refresh = false) {
+    if (!this.running || this.stopping || this.stopRequested || this.options.monitorMode !== 'full') return 0;
+    const probe = this.virtualCdj?.getState();
+    if (!probe?.enabled || !probe.ready) return 0;
 
-      const key = dbTrackDataKey(status, host);
-      if (!key) return;
-      if (this.isDbRequestPending(key, this.dbPendingKeys, this.dbPendingStartedAt, 'dbserver')) return;
-      if (this.dbTrackKeys.has(key)) {
-        this.requestDbCueData(status, key, host);
-        return;
+    const wanted = new Map();
+    const now = Date.now();
+    for (const status of this.statuses.values()) {
+      if (!trackReferenceKey(status)) continue;
+      const targetPlayer = status.trackDeviceId;
+      const source = this.devices.get(targetPlayer);
+      if (!this.canReadSource(status, source, now)) continue;
+      if (source.ip === this.options.interfaceAddress || targetPlayer === probe.deviceId) continue;
+
+      // Use an observed, free standard number on legacy players. Only the
+      // known flexible models allow the same-number database convention.
+      let posingPlayer = probe.deviceId;
+      if (posingPlayer > 4 && targetPlayer <= 15) {
+        if (!isFlexiblePlayer(source.name)) continue;
+        posingPlayer = targetPlayer;
       }
-
-      const failedAt = this.dbFailedAt.get(key) || 0;
-      if (Date.now() - failedAt < DB_RETRY_MS) return;
-
-      this.dbPendingKeys.add(key);
-      this.dbPendingStartedAt.set(key, Date.now());
-      const posingPlayer = this.chooseDbPosingPlayer(status);
-      this.markDbRequest(key, status, {
-        stage: 'metadata-waveform',
-        state: 'pending',
-        host,
-        posingPlayer
-      });
-      withTimeout(requestTrackData({
-        host,
-        targetPlayer: status.trackDeviceId,
-        posingPlayer,
-        slot: status.trackSlot,
-        trackType: status.trackType,
-        trackId: status.trackId,
-        waveform: true,
-        cues: false,
-        artwork: false,
-        timeoutMs: DB_REQUEST_TIMEOUT_MS
-      }), DB_REQUEST_TIMEOUT_MS + 1000, `dbserver metadata/waveform timeout for ${host}`).then((data) => {
-        this.dbPendingKeys.delete(key);
-        this.dbPendingStartedAt.delete(key);
-        if (!this.running) return;
-        if (!data) {
-          this.dbFailedAt.set(key, Date.now());
-          this.markDbRequest(key, status, {
-            stage: 'metadata-waveform',
-            state: 'unavailable',
-            host,
-            message: 'CDJ returned no dbserver track data'
-          });
-          this.recordWaveformFailure('db-empty-response', status, {
-            stage: 'metadata-waveform',
-            host,
-            dbKey: key,
-            message: 'CDJ returned no dbserver track data'
-          });
-          this.scheduleEmit();
-          return;
-        }
-        if (!this.isCurrentDbTrackData(status, key)) {
-          this.markDbRequest(key, status, {stage: 'metadata-waveform', state: 'stale', host});
-          this.recordWaveformFailure('db-stale-response', status, {
-            stage: 'metadata-waveform',
-            host,
-            dbKey: key,
-            message: 'Waveform response arrived after the deck switched tracks'
-          });
-          this.scheduleEmit();
-          return;
-        }
-        this.dbTrackKeys.add(key);
-        this.markDbRequest(key, status, {
-          stage: 'metadata-waveform',
-          state: 'ready',
-          host,
-          dbPort: data.dbPort,
-          title: data.metadata?.title || '',
-          waveformCount: data.waveforms?.length || (data.waveform ? 1 : 0),
-          beatCount: data.beatGrid?.beatCount || 0,
-          cueCount: data.cues?.cueCount || 0
+      const key = dbTrackDataKey(status, source.ip);
+      if (!wanted.has(key)) {
+        wanted.set(key, {
+          host: source.ip,
+          decks: [],
+          options: {
+            targetPlayer, posingPlayer, slot: status.trackSlot, trackType: status.trackType,
+            trackId: status.trackId, localAddress: this.options.interfaceAddress, timeoutMs: DB_REQUEST_TIMEOUT_MS
+          }
         });
-        this.applyDbTrackData(status, data, key);
-        this.requestDbCueData(status, key, host);
-      }).catch((error) => {
-        this.dbPendingKeys.delete(key);
-        this.dbPendingStartedAt.delete(key);
-        this.dbFailedAt.set(key, Date.now());
-        this.markDbRequest(key, status, {
-          stage: 'metadata-waveform',
-          state: 'failed',
-          host,
-          message: error.message
-        });
-        this.recordWaveformFailure('db-request-error', status, {
-          stage: 'metadata-waveform',
-          host,
-          dbKey: key,
-          message: error.message
-        });
-        this.errors.push({timestamp: new Date().toISOString(), port: 'dbserver', message: error.message});
-        this.scheduleEmit();
-      });
-  }
-
-  scheduleDbTrackData(status) {
-    if (!status?.deviceId || !status?.trackId || !status.trackDeviceId || !status.trackSlot || !status.trackType) return;
-    const sourceDevice = this.devices.get(status.trackDeviceId) || this.devices.get(status.deviceId);
-    const host = sourceDevice?.ip || status.source;
-    const key = dbTrackDataKey(status, host);
-    if (!key) return;
-
-    if (this.dbTrackKeys.has(key)) {
-      this.requestDbCueData(status, key, host);
-      return;
+      }
+      wanted.get(key).decks.push(status.deviceId);
     }
-    if (this.dbPendingKeys.has(key)) {
-      return;
-    }
-
-    const deviceId = Number(status.deviceId);
-    const trackKey = trackReferenceKey(status);
-    const previous = this.dbRequestTimers.get(deviceId);
-    if (previous?.trackKey === trackKey) return;
-    if (previous?.timer) clearTimeout(previous.timer);
-
-    const timer = setTimeout(() => {
-      this.dbRequestTimers.delete(deviceId);
-      const current = this.statuses.get(deviceId);
-      if (trackReferenceKey(current) !== trackKey) return;
-      this.requestDbTrackData(current);
-    }, DB_TRACK_DEBOUNCE_MS);
-    this.dbRequestTimers.set(deviceId, {timer, trackKey});
-  }
-
-  clearDbRequestTimers() {
-    for (const entry of this.dbRequestTimers.values()) clearTimeout(entry.timer);
-    this.dbRequestTimers.clear();
-  }
-
-  clearDbStateForDeck(deviceId, currentKey) {
-    const keys = new Set(currentKey ? [currentKey] : []);
-    for (const [key, request] of this.dbRequests.entries()) {
-      if (Number(request.deviceId) === Number(deviceId)) keys.add(key);
-    }
-    for (const key of keys) {
-      this.dbTrackKeys.delete(key);
-      this.dbPendingKeys.delete(key);
-      this.dbPendingStartedAt.delete(key);
-      this.dbFailedAt.delete(key);
-      this.dbCueKeys.delete(key);
-      this.dbCuePendingKeys.delete(key);
-      this.dbCuePendingStartedAt.delete(key);
-      this.dbCueFailedAt.delete(key);
-      this.dbRequests.delete(key);
-    }
-  }
-
-  chooseDbPosingPlayer(status) {
-    const virtualId = Number(this.options.virtualCdjId || 0);
-    if (this.options.virtualCdjEnabled && virtualId >= 1 && virtualId <= 4) return virtualId;
-    return status.trackDeviceId || status.deviceId || 1;
+    return this.trackQueue.sync(wanted, this.options.waveformMode, refresh);
   }
 
   isCurrentDbTrackData(status, key) {
-    const current = this.statuses.get(status.deviceId);
-    if (!current) return false;
-    if (trackReferenceKey(current) !== trackReferenceKey(status)) return false;
-    const sourceDevice = this.devices.get(current.trackDeviceId) || this.devices.get(current.deviceId);
-    const host = sourceDevice?.ip || current.source;
-    return dbTrackDataKey(current, host) === key;
+    const current = this.statuses.get(status?.deviceId);
+    if (!current || trackReferenceKey(current) !== trackReferenceKey(status)) return false;
+    const source = this.devices.get(current.trackDeviceId);
+    return this.canReadSource(current, source) && dbTrackDataKey(current, source.ip) === key;
   }
 
-    requestDbCueData(status, key, host) {
-      if (!key || !host || !status?.trackId || !status.trackDeviceId || !status.trackSlot || !status.trackType) return;
-      if (this.dbCueKeys.has(key) || this.isDbRequestPending(key, this.dbCuePendingKeys, this.dbCuePendingStartedAt, 'dbserver-cue')) return;
+  canReadSource(status, source, now = Date.now()) {
+    if (!source?.ip || source.type === 3 || !isRecentProlinkRecord(source, now)) return false;
+    if (!isRecentProlinkRecord(status, now) || now - Date.parse(status.lastStatusSeen) > PROLINK_CONNECTION_STALE_MS) return false;
+    return !status.isEmergencyMode && !this.statuses.get(status.trackDeviceId)?.isEmergencyMode;
+  }
 
-      const failedAt = this.dbCueFailedAt.get(key) || 0;
-      if (Date.now() - failedAt < DB_RETRY_MS) return;
-
-      this.dbCuePendingKeys.add(key);
-      this.dbCuePendingStartedAt.set(key, Date.now());
-      const posingPlayer = this.chooseDbPosingPlayer(status);
+  handleTrackRead(track, state, decks, error) {
+    if (!this.running || this.stopRequested) return;
+    this.linkHealth.observeRead(track, state, error);
+    const {data, host, key} = track;
+    for (const id of decks) {
+      const status = this.statuses.get(id);
+      if (!status || !this.isCurrentDbTrackData(status, key)) continue;
       this.markDbRequest(key, status, {
-        stage: 'cue',
-        state: 'pending',
-        host,
-        posingPlayer
+        stage: 'metadata-waveform', state: state === 'partial' ? 'failed' : state, host, posingPlayer: track.options.posingPlayer,
+        message: error?.message || '', dbPort: data?.dbPort, title: data?.metadata?.title || '',
+        waveformCount: data?.waveforms?.length || 0, beatCount: data?.beatGrid?.beatCount || 0,
+        cueCount: data?.cues?.cueCount || 0
       });
-      withTimeout(requestTrackCues({
-        host,
-        targetPlayer: status.trackDeviceId,
-        posingPlayer,
-        slot: status.trackSlot,
-        trackType: status.trackType,
-        trackId: status.trackId,
-        timeoutMs: 2500
-      }), 3500, `dbserver cue timeout for ${host}`).then((data) => {
-        this.dbCuePendingKeys.delete(key);
-        this.dbCuePendingStartedAt.delete(key);
-        if (!this.running || !data) return;
-        if (!this.isCurrentDbTrackData(status, key)) {
-          this.markDbRequest(key, status, {stage: 'cue', state: 'stale', host});
-          this.scheduleEmit();
-          return;
-        }
-        this.dbCueKeys.add(key);
-        this.markDbRequest(key, status, {
-          stage: 'cue',
-          state: 'ready',
-          host,
-          dbPort: data.dbPort,
-          cueCount: data.cues?.cueCount || 0
+      if (state === 'ready') {
+        this.clearDeckTrackData(id);
+        this.applyDbTrackData(status, data, key);
+      } else if (state === 'partial') {
+        this.applyDbTrackData(status, track.partial, key);
+      } else if (error) {
+        if (error.partialData) this.applyDbTrackData(status, error.partialData, key);
+        this.recordWaveformFailure('db-request-error', status, {
+          stage: 'metadata-waveform', host, dbKey: key, message: error.message
         });
-        this.applyDbCueData(status, data, key);
-      }).catch((error) => {
-        this.dbCuePendingKeys.delete(key);
-        this.dbCuePendingStartedAt.delete(key);
-        this.dbCueFailedAt.set(key, Date.now());
-        this.markDbRequest(key, status, {
-          stage: 'cue',
-          state: 'failed',
-          host,
-          message: error.message
-        });
-        this.errors.push({timestamp: new Date().toISOString(), port: 'dbserver-cue', message: error.message});
-        this.scheduleEmit();
-      });
+      }
     }
+    if (error) this.errors.push({timestamp: new Date().toISOString(), port: 'dbserver', message: error.message});
+    this.scheduleEmit();
+  }
 
-    applyDbCueData(status, data, key) {
-      if (!data.cues?.cues) return;
-      this.cues.set(String(status.deviceId), {
-        ...data.cues,
-        id: status.deviceId,
-        layerId: status.deviceId,
-        deviceId: status.deviceId,
-        trackId: status.trackId,
-        trackDeviceId: status.trackDeviceId,
-        trackSlot: status.trackSlot,
-        trackType: status.trackType,
-        dbKey: key,
-        dbPort: data.dbPort,
-        source: status.source,
-        lastSeen: new Date().toISOString()
-      });
-      this.markHeavyChanged();
-      this.scheduleEmit(true);
-    }
+  applyDbCueData(status, data, key) {
+    if (!data.cues?.cues) return;
+    this.cues.set(String(status.deviceId), {
+      ...data.cues,
+      id: status.deviceId,
+      layerId: status.deviceId,
+      deviceId: status.deviceId,
+      trackId: status.trackId,
+      trackDeviceId: status.trackDeviceId,
+      trackSlot: status.trackSlot,
+      trackType: status.trackType,
+      dbKey: key,
+      dbPort: data.dbPort,
+      source: status.source,
+      lastSeen: new Date().toISOString()
+    });
+    this.markHeavyChanged();
+    this.scheduleEmit(true);
+  }
 
-    isDbRequestPending(key, pendingKeys, pendingStartedAt, port) {
-      if (!pendingKeys.has(key)) return false;
-      const startedAt = pendingStartedAt.get(key);
-      if (!startedAt || Date.now() - startedAt <= DB_PENDING_STALE_MS) return true;
-
-      pendingKeys.delete(key);
-      pendingStartedAt.delete(key);
-      const message = `${port} request stale after ${DB_PENDING_STALE_MS}ms`;
-      this.errors.push({timestamp: new Date().toISOString(), port, message});
-      this.scheduleEmit();
-      return false;
-    }
-
-    markDbRequest(key, status, update) {
-      const previous = this.dbRequests.get(key) || {};
-      this.dbRequests.set(key, {
-        ...previous,
-        ...update,
-        key,
-        deviceId: status.deviceId,
-        trackId: status.trackId,
-        trackDeviceId: status.trackDeviceId,
-        trackSlot: status.trackSlot,
-        trackType: status.trackType,
-        updatedAt: new Date().toISOString()
-      });
-    }
+  markDbRequest(key, status, update) {
+    this.dbRequests.set(status.deviceId, {
+      ...update,
+      key,
+      deviceId: status.deviceId,
+      trackId: status.trackId,
+      trackDeviceId: status.trackDeviceId,
+      trackSlot: status.trackSlot,
+      trackType: status.trackType,
+      updatedAt: new Date().toISOString()
+    });
+  }
 
   applyDbTrackData(status, data, key) {
     const metadata = data.metadata ? {
@@ -1139,7 +1010,7 @@ class ProLinkMonitor extends EventEmitter {
     } : null;
 
     if (metadata) {
-      this.metadata.set(metadataKey(metadata), metadata);
+      this.metadata.set(`db:${status.deviceId}`, metadata);
       const previous = this.statuses.get(status.deviceId) || {};
       this.statuses.set(status.deviceId, {
         ...previous,
@@ -1497,25 +1368,43 @@ class ProLinkMonitor extends EventEmitter {
     this.bridge.publishLayer(next);
   }
 
+  reservePlaybackIds(status) {
+    if (!status || !this.virtualCdj?.enabled) return;
+    // The playing deck and the USB source can have different numbers, and
+    // we may hear about both before receiving either device announcement.
+    const type = status.packetType ?? status.lastBeatPacket?.packetType;
+    const player = Boolean(status.lastStatusSeen || status.playState !== undefined || type === 0x28 || type === 0x0b);
+    this.virtualCdj.reserve(status.deviceId, {player});
+    if (trackReferenceKey(status)) this.virtualCdj.reserve(status.trackDeviceId, {player: true});
+  }
+
   startVirtualCdjProbe() {
     if (!this.options.virtualCdjEnabled) return;
     const socket = this.sockets.get(PORTS.announce);
     this.virtualCdj = new VirtualCdjProbe({
       socket,
-      getDevices: () => Array.from(this.devices.values()),
+      getDevices: () => Array.from(this.devices.values()).filter(device => isRecentProlinkRecord(device)),
+      interfaceNetmask: this.options.interfaceNetmask,
+      onReady: (id) => {
+        this.linkHealth.event('info', `虚拟播放器 ${id} 号已就绪`);
+        this.scheduleDbTrackData();
+        this.scheduleEmit();
+      },
+      onConflict: (reason) => this.goPassive(reason),
       interfaceAddress: this.options.interfaceAddress,
       interfaceMac: this.options.interfaceMac,
       deviceId: this.options.virtualCdjId,
       deviceName: 'PDL-MONITOR'
     });
 
-    const started = this.virtualCdj.start();
-    if (!started) {
-      this.errors.push({
-        timestamp: new Date().toISOString(),
-        port: PORTS.announce,
-        message: 'Virtual CDJ needs a selected IPv4 interface with MAC address.'
-      });
+    if (!this.virtualCdj.start()) {
+      this.options.monitorMode = 'passive';
+      this.options.virtualCdjEnabled = false;
+      this.linkWarning = this.virtualCdj.getState().reason;
+      this.linkHealth.event('warn', this.linkWarning);
+    }
+    for (const status of this.statuses.values()) {
+      if (isRecentProlinkRecord(status)) this.reservePlaybackIds(status);
     }
   }
 
@@ -1841,6 +1730,7 @@ function statusNameZh(value) {
     ConnectedNoBeat: '已连接 / 无节拍',
     Playing: '播放中',
     Looping: '循环中',
+    'Emergency Loop': '紧急循环',
     Paused: '暂停',
     Idle: '空闲',
     'Cue Down': '按下Cue',
@@ -1960,14 +1850,15 @@ function normalizeLimit(value, fallback) {
   return Math.max(0, Math.round(numeric));
 }
 
-function withTimeout(promise, timeoutMs, message) {
-  let timer = null;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
+function normalizeWaveformMode(mode) {
+  return ['three-band', 'rgb', 'blue'].includes(mode) ? mode : 'auto';
+}
+
+function sameSubnet(address, local, netmask) {
+  if (![address, local, netmask].every(isIPv4)) return false;
+  const peer = address.split('.');
+  const own = local.split('.');
+  return netmask.split('.').every((mask, index) => (peer[index] & mask) === (own[index] & mask));
 }
 
 function clampNumber(value, min, max, fallback) {

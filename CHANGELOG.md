@@ -6,10 +6,38 @@ Versioning where practical.
 
 ## [Unreleased]
 
+### 2.0.0-rc.1 · Local release candidate
+
+These changes address potential sources of player load after reports of freezes.
+The root cause and hardware behavior remain unverified. The earlier v1.4.4
+downloads do not include these changes.
+
+### Added
+
+- Default Passive Listening receives PRO DJ LINK packets without claiming a
+  player number or connecting to DBServer. Full Monitoring requires a specific
+  interface and supports a one-click return to passive listening.
+- Live Monitor, Device Diagnostics and Output Settings views, network adapter
+  refresh while stopped, and deck focus using keys 1–4 and Esc.
+- Device availability, incoming packet rate, database reads, queue state and
+  recent events in a redacted JSON diagnostic report.
+
 ### Changed
 
+- Virtual CDJ startup observes occupied numbers, spaces out subnet broadcasts
+  and withdraws on conflicts, capacity limits, failed broadcasts or peer loss.
+- Database reads share track results, serialize by source, skip emergency or
+  stale data and cancel obsolete work. Repeated failures trigger backoff and a
+  per-source pause.
+- A single session requests metadata, the first usable waveform, beat grid and
+  cues. Later failures can preserve completed fields. Cached waveform formats
+  are reused when switching views.
+- Desktop and web refresh requests require Full Monitoring to be ready.
+
+### Dependencies
+
 - Updated `ws` from 8.21.0 to 8.22.0.
-- Updated Electron from 42.5.1 to 43.8.3. No application code changes were required.
+- Updated Electron from 42.5.1 to 43.8.3.
 
 ## [1.4.4] - 2026-08-01
 

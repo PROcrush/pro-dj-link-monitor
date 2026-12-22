@@ -60,7 +60,8 @@ const PLAY_STATES = Object.freeze({
   0x08: 'Platter Held',
   0x09: 'Searching',
   0x0e: 'Spun Down',
-  0x11: 'Ended'
+  0x11: 'Ended',
+  0x12: 'Emergency Loop'
 });
 
 const STATUS_FLAGS = Object.freeze({
@@ -163,7 +164,7 @@ function parseCdjStatus(packet) {
     isSync: Boolean(flags & STATUS_FLAGS.sync),
     isMaster: Boolean(flags & STATUS_FLAGS.master),
     isPlayingFlag: Boolean(flags & STATUS_FLAGS.playing),
-    isEmergencyMode: Boolean(readUInt8(packet, 0xba)),
+    isEmergencyMode: playState === 0x12 || Boolean(readUInt8(packet, 0xba)),
     trackBpm: rawBpm === 0xffff ? null : Number((rawBpm / 100).toFixed(2)),
     sliderPitch: calcPitch(packet.subarray(0x8d, 0x90)),
     effectivePitch: calcPitch(packet.subarray(0x99, 0x9c)),

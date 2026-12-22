@@ -730,31 +730,33 @@ test('rejects stale dbserver data after a newer track becomes current', async ()
   await monitor.stop();
 });
 
-test('does not request cue data while core db track data is pending', async () => {
-  const monitor = new ProLinkMonitor();
-  const status = {
-    deviceId: 1,
-    trackId: 123,
-    trackDeviceId: 1,
-    trackSlot: 3,
-    trackType: 1,
-    source: '192.0.2.16'
-  };
-  const key = '192.0.2.16:1:3:1:123';
-  let cueRequests = 0;
-  monitor.requestDbCueData = () => {
-    cueRequests += 1;
-  };
-
-  monitor.dbPendingKeys.add(key);
-  monitor.requestDbTrackData(status);
-  assert.equal(cueRequests, 0);
-
-  monitor.dbPendingKeys.delete(key);
-  monitor.dbTrackKeys.add(key);
-  monitor.requestDbTrackData(status);
-  assert.equal(cueRequests, 1);
-
+test('does not open a second Cue session while a combined track read is pending', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.now()});
+  const reads = [];
+  let resolve;
+  const monitor = new ProLinkMonitor({readTrack(options) {
+    reads.push(options);
+    return new Promise(done => { resolve = done; });
+  }});
+  monitor.running = true;
+  monitor.options = {monitorMode: 'full', waveformMode: 'auto'};
+  monitor.virtualCdj = {getState: () => ({enabled: true, ready: true, deviceId: 3}), stop() {}};
+  monitor.devices.set(1, {id: 1, ip: '192.0.2.16'});
+  const status = {deviceId: 1, trackId: 123, trackDeviceId: 1, trackSlot: 3, trackType: 1};
+  const packet = {timestamp: new Date().toISOString(), source: '192.0.2.16'};
+  monitor.upsertStatus(status, packet);
+  t.mock.timers.tick(400);
+  monitor.upsertStatus(status, packet);
+  monitor.forceRefresh();
+  t.mock.timers.tick(500);
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].cues, true);
+  resolve({metadata: {title: 'Track'}, cues: {cueCount: 1, cues: [{label: 'A'}]}, waveforms: []});
+  await Promise.resolve();
+  monitor.upsertStatus(status, packet);
+  t.mock.timers.tick(1000);
+  assert.equal(monitor.getVjState().decks[0].cues.cues[0].label, 'A');
+  assert.equal(reads.length, 1);
   await monitor.stop();
 });
 
