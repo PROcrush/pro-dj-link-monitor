@@ -78,10 +78,10 @@ Passive listening applies to PRO DJ LINK. Web, WebSocket, OSC, Arena and LTC
 outputs have separate settings. Timing stays unavailable when no valid source
 exists. The monitor never substitutes `00:00:00:00` for missing time.
 
-### Shared media protection in the RC2 source
+### Shared media protection in the RC3 source
 
 The download links above still point to RC1. The following changes apply to
-2.0.0-rc.2. If playback stutters, stop monitoring and isolate the monitoring
+2.0.0-rc.3. If playback stutters, stop monitoring and isolate the monitoring
 computer from the DJ network. Leave the player and mixer links in place.
 Investigate outside a live performance.
 
@@ -93,13 +93,24 @@ Investigate outside a live performance.
 - Previously loaded data stays visible for the same track. Titles, waveforms,
   beat grids and cues for new tracks can be delayed. After a hold, allow at
   least three seconds of continuously reported idle status. Missing status alone
-  cannot release a hold. Shared reads wait at least 1.2 seconds to settle, with
+  cannot release a hold. Require fresh status from the USB owner and borrowers.
+  Announcements and position packets alone are insufficient. Shared reads wait at least 1.2 seconds to settle, with
   at least two seconds between sessions.
 - Full Monitoring still sends virtual player startup and keep-alive packets.
   Use Passive Listening to avoid active player communication. Emergency mode
   stops the virtual player and all database reads and returns to passive.
   Diagnostics record protection transitions. The hardware cause and the effect
   on real playback remain unverified.
+
+### Multiple computers on the same network
+
+- Use Full Monitoring on one computer only. A keep-alive from another
+  PDL-MONITOR or an explicit mixer channel assignment during startup causes
+  a return to passive listening. For extra screens use the web viewer.
+- If another app owns a required UDP port, startup stops and releases the
+  ports it acquired. Leave performance software running during shows.
+- If playback stutters, stop monitoring and export Device Diagnostics before
+  restarting. Check the report for the installed version.
 
 ### Other Full Monitoring safeguards
 
@@ -151,7 +162,7 @@ native audio routing and LTC lock on the target equipment before show use.
 
 | Surface | Default | Bind/destination | Notes |
 | --- | --- | --- | --- |
-| PRO DJ LINK UDP | receive while running | IPv4 wildcard bind, selected subnet filtering when configured | Ports 50000, 50001, 50002 and 50004. Only Full Monitoring announces on 50000. |
+| PRO DJ LINK UDP | receive while running | IPv4 wildcard bind, selected subnet filtering when configured | Ports 50000, 50001 and 50002. Only Full Monitoring announces on 50000. |
 | DBServer TCP | Full Monitoring only | source IP bound to the selected interface | Port 12523 for discovery, then the returned service port |
 | TCNet UDP capture | off in the desktop configuration | local interfaces | Experimental ports 60000, 60001, 60002, 65023 and 65024 |
 | WebSocket | enabled | `127.0.0.1:7071` | Local JSON state output |
@@ -171,7 +182,7 @@ Arena and LTC outputs. Recent absolute-position packets take priority.
 Beat-grid timing can provide a fallback. Paused decks hold their last valid
 anchor instead of continuing to drift.
 
-RC2 interpolates timers, progress and playheads locally, targeting 60 FPS in
+RC3 interpolates timers, progress and playheads locally, targeting 60 FPS in
 foreground desktop and web views. Follow mode shows about 20 seconds. Desktop
 uses up to 6,000 cached waveform points. LAN snapshots retain the 2,200-point
 limit. Display frames and view changes never poll a deck or drive OSC, LTC or
@@ -250,6 +261,11 @@ numbers and model labels, announcement age, packet and read counters, queued
 work, recent read duration and events. The JSON file also records the app
 version, export time and current monitoring mode. It omits IP and MAC
 addresses, track titles, local paths and raw exceptions.
+
+The export-only `traffic` section includes virtual player startup and keep-alive
+counts, protected source numbers, a total count of DB application commands
+and the last 64 command times, source numbers and types. One read can send
+multiple commands. Discovery, setup and teardown are excluded from that count.
 
 During a fresh passive session the read count should stay at zero. Switching
 from full to passive cancels pending work and keeps the counters from the

@@ -137,9 +137,17 @@ class VirtualCdjProbe {
     // the same IP, so only ignore our own named handshake and keep-alives.
     if (remote?.address === this.interfaceAddress &&
         message.toString('ascii', 0x0c, 0x20).split('\0', 1)[0] === this.deviceName) return;
+    const type = message[0x0a];
+    // A mixer with channel-specific ports controls numbering. Don't compete
+    // for a channel. 0x05 is normal completion, including on plain switches.
+    if (this.deviceId && !this.ready &&
+        ((type === 0x01 && message.length === 0x2f && message[0x0b] === 0) ||
+         (type === 0x03 && message.length === 0x27 && message[0x0b] === 1)) &&
+        message.readUInt16BE(0x22) === message.length) {
+      return this.withdraw('检测到混音台接管播放器编号分配，已转为只监听');
+    }
     // Stage 2 carries the number at 0x2e. Final claims, keep-alives and
     // device-number defenses (0x08) carry it at 0x24. Never defend our ID.
-    const type = message[0x0a];
     if (type === 0x06) {
       const device = parseAnnounce(message);
       if (device && device.ip === remote?.address) this.observeDevice(device);
@@ -196,6 +204,11 @@ class VirtualCdjProbe {
     if (device.ip === this.interfaceAddress) {
       if (device.name !== this.deviceName) this.reserve(device.id);
       return;
+    }
+    // Separate monitors have independent DB queues even with distinct IDs.
+    // Only another monitor's keep-alive counts, not its startup probes.
+    if (device.name === 'PDL-MONITOR') {
+      return this.withdraw('检测到另一台电脑已开启完整监看，已转为只监听');
     }
     this.reserve(device.id);
     if (!this.enabled) return;

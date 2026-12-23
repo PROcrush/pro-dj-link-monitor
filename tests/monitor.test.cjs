@@ -996,3 +996,42 @@ test('desktop gets cached waveform detail without changing the LAN point budget 
   assert.equal(local.decks[0].waveforms, undefined);
   assert.equal(remote.decks[0].waveform, undefined);
 });
+
+test('monitoring does not bind the unused touch-audio port or take over an existing UDP listener', async t => {
+  const dgram = require('node:dgram');
+  const {once} = require('node:events');
+  const monitor = new ProLinkMonitor();
+  const peer = dgram.createSocket({type: 'udp4', reuseAddr: true});
+  peer.bind(0, '127.0.0.1');
+  await once(peer, 'listening');
+  t.after(async () => {
+    peer.close();
+    await monitor.stop();
+  });
+  const port = peer.address().port;
+  const original = dgram.createSocket;
+  t.mock.method(dgram, 'createSocket', options => {
+    const s = original(options);
+    const bind = s.bind.bind(s);
+    s.bind = (params, cb) => bind({...params, port, address: '127.0.0.1'}, cb);
+    return s;
+  });
+  await assert.rejects(monitor.bindPort(50002), {code: 'EADDRINUSE'});
+  assert.equal(monitor.getListenPorts().includes(50004), false);
+  assert.equal(peer.address().port, port);
+});
+
+test('failed port binding waits for all concurrent binds and releases late listeners', async () => {
+  const monitor = new ProLinkMonitor();
+  let closed = 0;
+  monitor.getListenPorts = () => [50000, 50001];
+  monitor.bindPort = async port => {
+    if (port === 50000) throw Object.assign(new Error('port in use'), {code:'EADDRINUSE'});
+    await new Promise(resolve => setImmediate(resolve));
+    monitor.sockets.set(port, {close(done) { closed++; done(); }});
+  };
+  await assert.rejects(monitor.start(), {code:'EADDRINUSE'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(monitor.sockets.size, 0);
+  assert.equal(closed, 1);
+});

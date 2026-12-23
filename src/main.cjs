@@ -187,7 +187,7 @@ ipcMain.handle('monitor:start', async (_event, options = {}) => {
   ipcMain.handle('monitor:exportHealth', async () => {
     const report = {
       appVersion: app.getVersion(), createdAt: new Date().toISOString(),
-      running: monitor.running, mode: monitor.getLinkStatus().mode, ...monitor.linkHealth.snapshot(monitor)
+      running: monitor.running, mode: monitor.getLinkStatus().mode, ...monitor.linkDiagnostics()
     };
     const result = await dialog.showSaveDialog(mainWindow, {
       title: '导出设备诊断', defaultPath: `link-health-${Date.now()}.json`,

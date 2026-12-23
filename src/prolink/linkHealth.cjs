@@ -2,6 +2,7 @@
 const ONLINE_MS = 10000;
 const WINDOW_MS = 1000;
 const EVENT_LIMIT = 24;
+const DIAGNOSTIC_COMMANDS = new Set(['metadata', 'menu', 'waveform', 'beatGrid', 'cues', 'artwork']);
 const DEVICE_TYPES = {1: 'CDJ/XDJ', 3: 'Mixer', 4: 'rekordbox'};
 
 class LinkHealth {
@@ -18,7 +19,17 @@ class LinkHealth {
     this.events = [];
     this.emergency = new Set();
     this.pending = new WeakMap();
+    this.dbCommands = 0;
+    this.recentCommands = [];
     this.buckets = new Array(WINDOW_MS);
+  }
+
+  // Export only. Do not put per-command traffic on the UI or LAN stream.
+  observeCommand(source, kind) {
+    if (!Number.isInteger(source) || source <= 0 || source > 255 || !DIAGNOSTIC_COMMANDS.has(kind)) return;
+    this.dbCommands++;
+    this.recentCommands.push({time: new Date().toISOString(), source, kind});
+    if (this.recentCommands.length > 64) this.recentCommands.shift();
   }
 
   observePacket(packet) {

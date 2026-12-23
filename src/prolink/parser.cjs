@@ -39,6 +39,7 @@ const MEDIA_SLOTS = Object.freeze({
   0x03: 'USB',
   0x04: 'rekordbox',
   0x06: 'Streaming',
+  0x07: 'USB 2',
   0x09: 'Beatport LINK'
 });
 

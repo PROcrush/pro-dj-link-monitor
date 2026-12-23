@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 const {EventEmitter} = require('node:events');
 const {requestTrackData, requestTrackCues} = require('../src/prolink/dbserver.cjs');
+const {TrackQueue} = require('../src/prolink/trackQueue.cjs');
 
 const track = {
   host: '192.0.2.1', localAddress: '192.0.2.8', targetPlayer: 1, posingPlayer: 3,
@@ -172,6 +173,61 @@ test('a stalled response hits the request deadline, destroys the socket and neve
   assert.deepEqual(db.requests, [0, 0x2002, 0x3000, threeDetail]);
 });
 
+test('after a Cue timeout the next session retries only Cue, even when all earlier reads returned unavailable', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now()});
+  const unavailable = new Set([0x2002, threeDetail, rgbDetail, 0x2904, threePreview, rgbPreview, 0x2004, 0x2204]);
+  let stall = true;
+  const db = mockPlayer(t, {unavailable, interrupt: id => stall && id === 0x2b04});
+  const notices = [];
+  const queue = new TrackQueue(requestTrackData, (item, state, decks, error) => {
+    notices.push({state, error, data: item.data});
+  }, () => true);
+  t.after(() => queue.clear());
+  async function advance(ms) {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  queue.sync(new Map([['song', {host: track.host, decks: [1], options: track}]]), 'auto');
+  await advance(350);
+  assert.deepEqual(db.requests.splice(0), [0, ...unavailable, 0x2b04]);
+  await advance(track.timeoutMs);
+  const failure = notices.at(-1);
+  assert.equal(failure.state, 'failed');
+  assert.match(failure.error.message, /timeout/);
+  assert.deepEqual(failure.error.completedReads, ['metadata', 'waveform', 'beatGrid']);
+  assert.equal(failure.error.partialData, undefined);
+  stall = false;
+  await advance(9999);
+  assert.deepEqual(db.requests, []);
+  await advance(1);
+  assert.deepEqual(db.requests, [0, 0x2b04, 0x0100]);
+  assert.equal(notices.at(-1).state, 'ready');
+  assert.equal(notices.at(-1).data.cues.cueCount, 1);
+  assert.equal(db.sockets.length, 4);
+});
+
+test('empty replies are separate from positive data, skipped steps and interrupted searches', async t => {
+  const db = mockPlayer(t, {
+    unavailable: new Set([threeDetail, 0x2204]),
+    interrupt(id, socket) {
+      if (id !== rgbDetail && id !== 0x2b04) return false;
+      socket.emit('error', new Error('Connection lost'));
+      return true;
+    }
+  });
+  await assert.rejects(requestTrackData({...track, waveform: false}), error => {
+    assert.equal(error.partialData.metadata.title, 'Test');
+    assert.deepEqual(error.completedReads, ['beatGrid']);
+    return true;
+  });
+  assert.deepEqual(db.requests.splice(0), [0, 0x2002, 0x3000, 0x2204, 0x2b04]);
+  await assert.rejects(requestTrackData(waveOnly), error => {
+    assert.deepEqual(error.completedReads, []);
+    return true;
+  });
+  assert.deepEqual(db.requests, [0, threeDetail, rgbDetail]);
+});
+
 test('aborts both before discovery and in flight without starting another read', async (t) => {
   const controller = new AbortController();
   const db = mockPlayer(t, {interrupt: (id) => {
@@ -184,6 +240,7 @@ test('aborts both before discovery and in flight without starting another read',
   await assert.rejects(requestTrackData({...track, signal: controller.signal}), (error) => {
     assert.equal(error.name, 'AbortError');
     assert.ok(!('partialData' in error));
+    assert.ok(!('completedReads' in error));
     return true;
   });
   assert.deepEqual(db.requests, [0, 0x2002, 0x3000, threeDetail, 0x2204, 0x2b04]);
@@ -231,7 +288,11 @@ function mockPlayer(t, options = {}) {
         return respond(0x4000, 0, options.target ?? 1);
       }
       assert.equal(bytes[33], track.posingPlayer);
-      if (id === 0x2002) return respond(0x4000, 0, 1);
+      if (options.media && [0x2002, 0x2202, 0x3000].includes(id)) {
+        assert.equal(bytes[35], options.media.slot);
+        assert.equal(bytes[36], options.media.trackType);
+      }
+      if (id === 0x2002 || id === 0x2202) return respond(0x4000, 0, 1);
       if (id === 0x3000) {
         respond(0x4001);
         respond(0x4101, 0, 42, 10, 'Test', 0, 0, 4);
@@ -379,3 +440,20 @@ test('real loopback TCP reassembles split DB frames and closes both ends after a
       closed.length = exchanges.length = 0;
     }
   });
+
+test('diagnostic command counts measure actual application requests and exclude session framing', async t => {
+  const db = mockPlayer(t);
+  const observed = [];
+  await requestTrackData({...track, onCommand: kind => observed.push(kind)});
+  assert.deepEqual(observed, ['metadata', 'menu', 'waveform', 'beatGrid', 'cues']);
+  assert.equal(db.requests.length, observed.length + 2);
+});
+
+for (const media of [{slot: 3, trackType: 2}, {slot: 1, trackType: 5}]) {
+  test('non-rekordbox metadata uses the correct request without probing both variants / ' + media.trackType, async t => {
+    const db = mockPlayer(t, {media});
+    const result = await requestTrackData({...track, ...media, waveform: false, beatGrid: false, cues: false});
+    assert.deepEqual(db.requests, [0, 0x2202, 0x3000, 0x0100]);
+    assert.equal(result.metadata.title, 'Test');
+  });
+}

@@ -7,6 +7,7 @@ const LOAD_GAP_MS = 2000;
 const REFRESH_GAP_MS = 3000;
 const RETRY_MS = 10000;
 const MAX_FAILURES = 3;
+const RETRY_HISTORY_LIMIT = 128;
 
 class TrackQueue {
   constructor(read, notify, isCurrent, canDispatch = () => true) {
@@ -17,6 +18,7 @@ class TrackQueue {
     this.sources = new Map();
     this.tracks = new Map();
     this.recent = new Map();
+    this.retryHistory = new Map();
   }
 
   clear() {
@@ -27,15 +29,35 @@ class TrackQueue {
     this.sources.clear();
     this.tracks.clear();
     this.recent.clear();
+    this.retryHistory.clear();
   }
 
-  // Bridge brief gaps in the track ID during a load. Keep at most one
-  // completed result per deck. Never publish it until the full key matches.
+  // Keep the retry budget across an unload or retune, without keeping audio
+  // analysis data. The key includes host, source player, slot, type and track.
+  unload(track) {
+    this.tracks.delete(track.key);
+    const {key, failures, retryAt} = track;
+    if (failures) {
+      this.retryHistory.set(key, {failures, retryAt});
+      if (this.retryHistory.size > RETRY_HISTORY_LIMIT) {
+        this.retryHistory.delete(this.retryHistory.keys().next().value);
+      }
+    }
+    const active = this.sources.get(track.host)?.active;
+    if (active?.track === track) active.controller.abort();
+  }
+
+  // Bridge brief gaps in the track ID. Keep only one result per deck,
+  // including completed steps of an interrupted read, until the key matches.
   remember(id, key) {
     const track = this.tracks.get(key);
-    if (track?.data && track.decks.includes(id)) {
-      this.recent.set(id, {key, data: track.data, modes: new Set(track.modes), until: Date.now() + LOAD_GAP_MS});
-    }
+    if (!track?.decks.includes(id)) return;
+    const {data, partial, partialMode, mode, modes, completedReads} = track;
+    if (!data && !partial && !completedReads) return;
+    this.recent.set(id, {
+      key, data, partial, partialMode, mode, modes: new Set(modes), completedReads,
+      retryFull: track.full && Boolean(track.failures), until: Date.now() + LOAD_GAP_MS
+    });
   }
 
   forget(id) {
@@ -49,11 +71,7 @@ class TrackQueue {
     const now = Date.now();
     for (const [id, item] of this.recent) if (now > item.until) this.recent.delete(id);
     for (const [key, track] of this.tracks) {
-      if (!wanted.has(key)) {
-        this.tracks.delete(key);
-        const active = this.sources.get(track.host)?.active;
-        if (active?.track === track) active.controller.abort();
-      }
+      if (!wanted.has(key)) this.unload(track);
     }
     let refreshed = 0;
     for (const [key, entry] of wanted) {
@@ -76,8 +94,14 @@ class TrackQueue {
       const settle = source.shared ? SHARED_SETTLE_MS : SETTLE_MS;
       let track = this.tracks.get(key);
       if (!track) {
-        track = {key, host, decks: [], modes: new Set(), due: now + settle, full: true};
+        track = {key, host, decks: [], modes: new Set(), full: true, due: now + settle, ...this.retryHistory.get(key)};
+        this.retryHistory.delete(key);
         this.tracks.set(key, track);
+      }
+      if (track.mode !== mode) {
+        track.mode = mode;
+        track.completedReads = null;
+        track.due = Math.max(now + settle, track.retryAt || 0);
       }
       for (const id of decks) {
         const cached = this.recent.get(id);
@@ -86,16 +110,15 @@ class TrackQueue {
         if (cached.key === key && !track.data && !track.partial && source.active?.track !== track) {
           track.data = cached.data;
           track.modes = cached.modes;
-          track.full = false;
+          track.partial = cached.partial;
+          track.partialMode = cached.partialMode;
+          if (cached.mode === mode) track.completedReads = cached.completedReads;
+          track.full = !track.data || cached.retryFull;
         }
       }
       const added = decks.filter(id => !track.decks.includes(id));
       track.decks = decks;
       track.options = entry.options;
-      if (track.mode !== mode) {
-        track.mode = mode;
-        track.due = Math.max(now + settle, track.retryAt || 0);
-      }
       if (added.length) {
         if (track.data) this.notify(track, 'ready', added);
         else if (track.partial) this.notify(track, 'partial', added);
@@ -105,6 +128,7 @@ class TrackQueue {
         if (track.failures >= MAX_FAILURES) track.failures = 0;
         if (source.failures >= MAX_FAILURES) source.failures = 0;
         track.refreshAt = now + REFRESH_GAP_MS;
+        track.completedReads = null;
         track.full = true;
         refreshed += decks.length;
       }
@@ -140,7 +164,7 @@ class TrackQueue {
       // or the device may have vanished during the retry interval.
       track.decks = track.decks.filter(id => this.isCurrent(id, track.key));
       if (!track.decks.length) {
-        this.tracks.delete(track.key);
+        this.unload(track);
         this.pump(host, source);
         return;
       }
@@ -158,21 +182,26 @@ class TrackQueue {
     // When a late step (typically Cue) fails, keep earlier, complete replies
     // for the same loaded track. Retrying should not re-download a waveform.
     const saved = full ? track.partial : null;
+    // A successful empty response is also final for this automatic retry.
+    const completed = full ? track.completedReads : null;
     const reuseWaveform = saved?.waveforms?.length > 0 &&
       (track.partialMode === mode || mode === 'auto' || saved.waveform?.style === mode);
     source.active = {track, controller};
     try {
       this.notify(track, 'pending', track.decks);
       const data = await this.read({
-        ...track.options, host: track.host, waveformMode: mode, waveform: !reuseWaveform,
-        waveformFallback: full, metadata: full && !saved?.metadata, cues: full && !saved?.cues,
-        beatGrid: full && !saved?.beatGrid, artwork: false, signal
+        ...track.options, host: track.host, waveformMode: mode, waveformFallback: full,
+        waveform: !reuseWaveform && !completed?.has('waveform'),
+        metadata: full && !saved?.metadata && !completed?.has('metadata'),
+        cues: full && !saved?.cues && !completed?.has('cues'),
+        beatGrid: full && !saved?.beatGrid && !completed?.has('beatGrid'), artwork: false, signal
       });
       if (signal.aborted) return;
       if (!data) throw new Error('碟机曲库服务暂不可用');
       source.failures = 0;
       track.failures = 0;
       track.retryAt = 0;
+      track.completedReads = null;
       track.full = false;
       if (full) {
         track.modes.clear();
@@ -200,6 +229,9 @@ class TrackQueue {
       this.notify(track, 'ready', track.decks);
     } catch (error) {
       if (signal.aborted) return;
+      if (full && mode === track.mode && error.completedReads?.length) {
+        track.completedReads = new Set([...(completed || []), ...error.completedReads]);
+      }
       if (full && error.partialData) {
         track.partial = {...saved, ...error.partialData};
         if (error.partialData.waveform) track.partialMode = mode;

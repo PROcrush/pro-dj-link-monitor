@@ -9,7 +9,7 @@ const {TCNET_PORTS, parseTcnetPacket, makeOptInPacket, makeRequestPacket} = requ
 const {VirtualCdjProbe, isFlexiblePlayer} = require('./virtualCdj.cjs');
 const {LinkHealth} = require('./linkHealth.cjs');
 const {TrackQueue} = require('./trackQueue.cjs');
-const {SharedMedia} = require('./sharedMedia.cjs');
+const {SharedMedia, isLateStatus} = require('./sharedMedia.cjs');
 const {requestTrackData} = require('./dbserver.cjs');
 const {computeDeckTiming} = require('./timing.cjs');
 
@@ -70,9 +70,11 @@ class ProLinkMonitor extends EventEmitter {
     this.requestedTcnetKeys = new Set();
     this.dbRequests = new Map();
     this.linkHealth = new LinkHealth();
-    this.sharedMedia = new SharedMedia();
+    this.sharedMedia = new SharedMedia(id => this.withSourceAliases([id]));
     this.trackQueue = new TrackQueue(
-      readTrack,
+      options => readTrack({
+        ...options, onCommand: kind => this.linkHealth.observeCommand(options.targetPlayer, kind)
+      }),
       (...args) => this.handleTrackRead(...args),
       (id, key) => this.isCurrentDbTrackData(this.statuses.get(id), key),
       (id) => !this.protectedSources().includes(id)
@@ -119,7 +121,8 @@ class ProLinkMonitor extends EventEmitter {
     this.startedAt = new Date().toISOString();
     this.packetCounters = emptyCounters();
     this.linkHealth.reset();
-    this.sharedMedia = new SharedMedia();
+    this.lastProbeCounts = null;
+    this.sharedMedia = new SharedMedia(id => this.withSourceAliases([id]));
     this.devices.clear();
     this.statuses.clear();
     this.mediaSlots.clear();
@@ -146,7 +149,11 @@ class ProLinkMonitor extends EventEmitter {
     this.lastWatchdogStateEmittedAt = 0;
 
     try {
-      await Promise.all(this.getListenPorts().map((port) => this.bindPort(port)));
+      // Settle every bind before cleanup. Otherwise a late successful bind
+      // can keep receiving traffic after another port failed.
+      const bindings = await Promise.allSettled(this.getListenPorts().map(port => this.bindPort(port)));
+      const failed = bindings.find(binding => binding.status === 'rejected');
+      if (failed) throw failed.reason;
       if (this.stopRequested) throw monitorStartCancelled();
       await this.bridge.start(this.buildBridgeOptions(this.options));
       if (this.stopRequested) throw monitorStartCancelled();
@@ -189,8 +196,12 @@ class ProLinkMonitor extends EventEmitter {
     this.stopTimingWatchdog();
     this.stopTcnetNode();
     this.trackQueue.clear();
-    this.virtualCdj?.stop();
-    this.virtualCdj = null;
+    if (this.virtualCdj) {
+      const {startupSent, sent} = this.virtualCdj.getState();
+      this.lastProbeCounts = {startupSent, sent};
+      this.virtualCdj.stop();
+      this.virtualCdj = null;
+    }
     await this.outputReconfigurePromise.catch(() => {});
     let bridgeStopError = null;
     try {
@@ -407,6 +418,20 @@ class ProLinkMonitor extends EventEmitter {
     this.linkHealth.event(reason ? 'warn' : 'info', reason || '已切回被动监听，停止主动读取');
     this.emitState();
     return this.getVjState();
+  }
+
+  linkDiagnostics() {
+    const probe = this.virtualCdj?.getState() || this.lastProbeCounts;
+    return {
+      ...this.linkHealth.snapshot(this),
+      traffic: {
+        startupPackets: probe?.startupSent || 0,
+        keepAlivePackets: probe?.sent || 0,
+        dbCommands: this.linkHealth.dbCommands,
+        recentCommands: this.linkHealth.recentCommands.map(entry => ({...entry})),
+        protectedSources: this.protectedSources()
+      }
+    };
   }
 
   getLinkStatus() {
@@ -648,7 +673,7 @@ class ProLinkMonitor extends EventEmitter {
     }
 
   getListenPorts() {
-    const ports = [PORTS.announce, PORTS.beat, PORTS.status, PORTS.touchAudio];
+    const ports = [PORTS.announce, PORTS.beat, PORTS.status];
     if (this.options.tcnetEnabled) {
       ports.push(TCNET_PORTS.control, TCNET_PORTS.time, TCNET_PORTS.sync, ...TCNET_PASSIVE_UNICAST_PORTS);
       if (this.options.tcnetNodeEnabled) ports.push(this.options.tcnetUnicastPort);
@@ -658,13 +683,19 @@ class ProLinkMonitor extends EventEmitter {
 
   bindPort(port) {
     return new Promise((resolve, reject) => {
-      const socket = dgram.createSocket({type: 'udp4', reuseAddr: true});
+      // Do not compete with another DJ application's unicast listener.
+      const linkPort = [PORTS.announce, PORTS.beat, PORTS.status].includes(port);
+      const socket = dgram.createSocket({type: 'udp4', reuseAddr: !linkPort});
 
       socket.on('message', (message, remote) => {
         this.handleMessage(port, message, remote);
       });
 
       socket.once('error', (error) => {
+        try { socket.close(); } catch { /* Bind may already have closed it. */ }
+        if (linkPort && error.code === 'EADDRINUSE') {
+          error.message = 'UDP ' + port + ' 已被其他软件占用，未启动监听。请勿在演出时关闭正在使用的 DJ 软件。';
+        }
         this.errors.push({
           timestamp: new Date().toISOString(),
           port,
@@ -673,7 +704,7 @@ class ProLinkMonitor extends EventEmitter {
         reject(error);
       });
 
-      socket.bind({port, address: '0.0.0.0', exclusive: false}, () => {
+      socket.bind({port, address: '0.0.0.0', exclusive: linkPort}, () => {
         socket.removeAllListeners('error');
         socket.on('error', (error) => {
           this.errors.push({
@@ -772,6 +803,7 @@ class ProLinkMonitor extends EventEmitter {
 
   upsertStatus(status, packet) {
     const previous = this.statuses.get(status.deviceId) || {};
+    if (isLateStatus(previous, status)) return;
     const previousTrackKey = trackReferenceKey(previous);
     const nextTrackKey = trackReferenceKey(status);
     const trackChanged = previousTrackKey !== nextTrackKey;

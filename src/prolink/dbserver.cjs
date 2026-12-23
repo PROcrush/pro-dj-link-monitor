@@ -9,6 +9,7 @@ const MESSAGE_TYPES = Object.freeze({
   setupRequest: 0x0000,
   teardownRequest: 0x0100,
   rekordboxMetadataRequest: 0x2002,
+  nonRekordboxMetadataRequest: 0x2202,
   albumArtRequest: 0x2003,
   wavePreviewRequest: 0x2004,
   cueListRequest: 0x2104,
@@ -30,6 +31,20 @@ const MESSAGE_TYPES = Object.freeze({
   cueListExt: 0x4e02,
   anlzTag: 0x4f02
 });
+
+// Count business messages separately from port discovery and session framing.
+const COMMAND_KIND = new Map([
+  [MESSAGE_TYPES.rekordboxMetadataRequest, 'metadata'],
+  [MESSAGE_TYPES.nonRekordboxMetadataRequest, 'metadata'],
+  [MESSAGE_TYPES.renderMenuRequest, 'menu'],
+  [MESSAGE_TYPES.wavePreviewRequest, 'waveform'],
+  [MESSAGE_TYPES.waveDetailRequest, 'waveform'],
+  [MESSAGE_TYPES.anlzTagRequest, 'waveform'],
+  [MESSAGE_TYPES.beatGridRequest, 'beatGrid'],
+  [MESSAGE_TYPES.cueListRequest, 'cues'],
+  [MESSAGE_TYPES.cueListExtRequest, 'cues'],
+  [MESSAGE_TYPES.albumArtRequest, 'artwork']
+]);
 
 const ANLZ_TAGS = Object.freeze({
   threeBandWaveformPreview: 0x36565750,
@@ -84,6 +99,10 @@ async function requestTrackData(options = {}) {
     // Preserve completed reads without turning a broken connection into success.
     // A cancelled request may belong to a track that has already been replaced.
     if (!options.signal?.aborted && error instanceof Error) {
+      // Each assignment above happens only after the entire read (including
+      // fallbacks) resolves. A skipped read also stores null, so exclude it.
+      error.completedReads = ['metadata', 'waveform', 'beatGrid', 'cues']
+        .filter(name => options[name] !== false && data[name] === null);
       const completed = Object.entries(data).filter(([, value]) => value != null);
       if (completed.length) {
         error.partialData = {...Object.fromEntries(completed), dbPort};
@@ -112,6 +131,7 @@ async function withTrackSession(options, readTrack) {
     if (!port || port === 0xffff) return null;
 
     return withSocket({host, port, signal, localAddress: options.localAddress}, async (session) => {
+      session.onCommand = options.onCommand;
       session.socket.setNoDelay(true);
       await writeAll(session.socket, numberField(1, 4));
       const greeting = await readField(session);
@@ -181,7 +201,9 @@ async function withSocket({host, port, signal, localAddress}, task) {
 async function requestMetadata(session, track) {
   const tx = nextTx(session);
   const rmst = buildRmst(track.posingPlayer, MENU_IDS.main, track.slot, track.trackType);
-  await sendMessage(session, tx, MESSAGE_TYPES.rekordboxMetadataRequest, [numberArg(rmst), numberArg(track.trackId)]);
+  const type = track.trackType === 2 || track.trackType === 5
+    ? MESSAGE_TYPES.nonRekordboxMetadataRequest : MESSAGE_TYPES.rekordboxMetadataRequest;
+  await sendMessage(session, tx, type, [numberArg(rmst), numberArg(track.trackId)]);
   const available = await readResponse(session, tx, MESSAGE_TYPES.menuAvailable);
   if (!available) return null;
   const count = available.args[1]?.value || 0;
@@ -854,6 +876,7 @@ async function sendMessage(session, tx, type, args) {
     binaryField(tags),
     ...args.map((arg) => arg.bytes)
   ]));
+  if (COMMAND_KIND.has(type)) session.onCommand?.(COMMAND_KIND.get(type));
 }
 
 async function readResponse(session, tx, expectedType) {

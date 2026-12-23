@@ -41,7 +41,7 @@ async function setup(t, {options = full, read = result} = {}) {
     monitor.handleMessage(50000, bytes, {address: ip, port: 50000});
   }
   // Ordinary queue tests use a parked, cued player. Exercise real playback separately.
-  function status(id, trackId, source = 2, emergency = false, playState = 6, slot = 3) {
+  function status(id, trackId, source = 2, emergency = false, playState = 6, slot = 3, packetNum = 0) {
     const bytes = Buffer.alloc(0xcc);
     PROLINK_HEADER.copy(bytes);
     bytes[0x0a] = 0x0a;
@@ -53,6 +53,7 @@ async function setup(t, {options = full, read = result} = {}) {
     bytes.writeUInt16BE(12800, 0x92);
     bytes[0x7b] = playState;
     bytes[0xba] = Number(emergency);
+    bytes.writeUInt32BE(packetNum, 0xc8);
     monitor.handleMessage(50002, bytes, {address: '192.0.2.' + id, port: 50002});
   }
   async function advance(ms) {
@@ -120,6 +121,7 @@ test('shared tracks update every deck including late arrivals and only fetch mis
   const {monitor, calls, announce, status, advance} = await setup(t);
   for (const id of [1, 2, 3]) announce(id, 'CDJ-2000NXS2');
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 42);
   status(2, 42);
   await advance(1250);
@@ -159,6 +161,7 @@ test('failed discovery backs off by source even on track changes and pauses unti
   const {monitor, calls, announce, status, advance} = await setup(t, {read: opts => available ? result(opts) : null});
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 1);
   await advance(1250);
   for (let i = 0; i < 20; i++) {
@@ -197,6 +200,7 @@ test('retunes, conflicting players and stop abort pending reads without stale up
   });
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 1);
   status(2, 1);
   await advance(1250);
@@ -226,6 +230,7 @@ test('retunes, conflicting players and stop abort pending reads without stale up
   await monitor.start(full);
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 3);
   await advance(1250);
   await monitor.stop();
@@ -270,6 +275,7 @@ test('a broken track keeps its partial data and gives the next USB track a turn 
   announce(2);
   await advance(6600);
   announce(2);
+  status(2, 0, 0, false, 0, 0);
   status(1, 1);
   status(2, 2);
   await advance(1250);
@@ -290,6 +296,7 @@ test('a sleeping or stale player is checked again before a retry leaves the queu
   announce(2);
   await advance(6600);
   announce(2);
+  status(2, 0, 0, false, 0, 0);
   status(1, 50);
   await advance(1250);
   monitor.stopTimingWatchdog();
@@ -324,6 +331,7 @@ test('a hung source does not block another IP or allow overlap on the same IP', 
   announce(2);
   announce(3);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 10, 2);
   status(2, 11, 2);
   status(3, 12, 3);
@@ -335,8 +343,8 @@ test('manual passive switch aborts a hung read while keeping listeners, diagnost
   const {monitor, sent, calls, announce, status, advance} = await setup(t, {read: () => new Promise(() => {})});
   announce(2);
   await advance(6600);
-  status(1, 123);
   status(2, 124);
+  status(1, 123);
   await advance(1250);
   const before = monitor.getVjState().linkHealth;
   assert.deepEqual([before.active, before.queued, before.received, before.reads], [1, 1, 3, 1]);
@@ -459,6 +467,7 @@ test('a Cue timeout preserves loaded data for late arrivals and only retries the
   });
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 4);
   await advance(1250);
   status(2, 4);
@@ -601,6 +610,7 @@ test('brief loading gaps hide the previous song and restore only an exact cached
   const {monitor, calls, announce, status, advance} = await setup(t);
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   status(1, 31);
   await advance(1250);
   status(1, 31, 2, false, 3);
@@ -673,6 +683,7 @@ test('successful songs on the same USB cannot reset another track’s failure li
   const {monitor, calls, announce, status, advance} = await setup(t, {read: opts => opts.trackId === 1 ? null : result(opts)});
   announce(2);
   await advance(6600);
+  status(2, 0, 0, false, 0, 0);
   for (let i = 0; i < 100; i++) {
     announce(2);
     status(1, 1);
@@ -682,4 +693,120 @@ test('successful songs on the same USB cannot reset another track’s failure li
   assert.equal(calls.filter(call => call.trackId === 1).length, 3);
   assert.ok(calls.filter(call => call.trackId !== 1).length > 3);
   assert.equal(monitor.getVjState().linkHealth.paused, true);
+});
+
+test('missing USB owner status is not idle, even with fresh announcements and increasing positions', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(1, 31, 2, false, 3);
+  for (let i = 0; i < 16; i++) {
+    announce(2);
+    status(1, 31);
+    monitor.upsertBeat({deviceId: 2, packetType: 0x0b, positionMs: 30000 + 500 * i}, {
+      timestamp: new Date().toISOString(), source: '192.0.2.2'
+    });
+    if (i === 10) monitor.forceRefresh();
+    await advance(500);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(monitor.getLinkStatus().refreshAllowed, false);
+  for (let i = 0; i < 8; i++) {
+    announce(2);
+    status(1, 31);
+    status(2, 0, 0, false, 0, 0);
+    await advance(500);
+    if (i < 6) assert.equal(calls.length, 0);
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(monitor.getVjState().decks[0].title, 'T31');
+});
+
+for (const counters of [[101, 100], [0, 0]]) {
+  test('one late empty status cannot release another deck’s USB hold / ' + counters, async t => {
+    const {monitor, calls, announce, status, advance} = await setup(t);
+    announce(2);
+    await advance(6600);
+    status(2, 41, 2, false, 3);
+    status(1, 31, 2, false, 3, 3, counters[0]);
+    await advance(50);
+    status(1, 0, 0, false, 0, 0, counters[1]);
+    for (let i = 0; i < 12; i++) {
+      announce(2);
+      status(2, 41, 2, false, 3);
+      if (i === 8) monitor.forceRefresh();
+      await advance(500);
+    }
+    assert.equal(calls.length, 0);
+    if (counters[0]) assert.equal(monitor.statuses.get(1).trackId, 31);
+    // Constant zero counters are legitimate. Repeated fresh departure reports
+    // eventually release the old source without having to restart monitoring.
+    for (let i = 0; i < 11; i++) {
+      announce(2);
+      status(1, 0, 0, false, 0, 0, counters[0] ? 102 + i : 0);
+      status(2, 41, 2, false, 6);
+      await advance(500);
+    }
+    assert.equal(calls.length, 1);
+  });
+}
+
+test('a playing alias of a shared USB owner also blocks that database endpoint', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  announce(3, 'CDJ-3000', '192.0.2.2');
+  await advance(6600);
+  for (let i = 0; i < 12; i++) {
+    announce(2);
+    announce(3, 'CDJ-3000', '192.0.2.2');
+    status(2, 12);
+    status(1, 11);
+    status(3, 13, 3, false, 3);
+    await advance(500);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(monitor.forceRefresh().refreshed, 0);
+});
+
+test('USB 2 playback also holds reads from the shared source', async t => {
+  const {calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 21);
+  status(1, 31, 2, false, 3, 7);
+  await advance(1500);
+  assert.equal(calls.length, 0);
+});
+
+test('diagnostic export keeps traffic evidence across stop without leaking track or network details', async t => {
+  const {monitor, calls, announce, status, advance, sent} = await setup(t, {
+    read(opts) {
+      opts.onCommand('metadata');
+      opts.onCommand('waveform');
+      opts.onCommand('invalid command');
+      return result(opts);
+    }
+  });
+  announce(2);
+  await advance(6600);
+  status(2, 513237);
+  await advance(500);
+  assert.equal(calls.length, 1);
+  status(1, 513237, 2, false, 3);
+  await advance(250);
+  const live = monitor.linkDiagnostics();
+  assert.deepEqual(live.traffic.protectedSources, [2]);
+  assert.equal(live.traffic.startupPackets + live.traffic.keepAlivePackets, sent.length);
+  assert.equal(live.traffic.dbCommands, 2);
+  assert.equal(live.traffic.recentCommands.at(-1).source, 2);
+  assert.equal(live.traffic.recentCommands.at(-1).kind, 'waveform');
+  assert.doesNotMatch(JSON.stringify(live), /192\.0\.2|513237|00:11:22|invalid command/);
+  assert.equal(monitor.getVjState().linkHealth.traffic, undefined);
+  await monitor.stop();
+  assert.equal(monitor.linkDiagnostics().traffic.dbCommands, 2);
+  assert.equal(monitor.linkDiagnostics().traffic.startupPackets, 12);
+  await monitor.start({});
+  const clean = monitor.linkDiagnostics().traffic;
+  assert.equal(clean.startupPackets + clean.keepAlivePackets + clean.dbCommands, 0);
+  assert.deepEqual(clean.recentCommands, []);
 });

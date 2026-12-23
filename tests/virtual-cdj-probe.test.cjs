@@ -8,6 +8,21 @@ function device(id, name = 'CDJ-3000', type = 1) {
   return {id, name, type, ip: `192.0.2.${id}`, mac: '10:20:30:40:50:60'};
 }
 
+// UDP 50000 mixer assignment and completion packets, including the unicast
+// subtype on the actual assignment. See DJ Link Ecosystem Analysis / Startup.
+function mixerReply(type) {
+  const mixer = device(33, 'DJM-2000nexus', 2);
+  const size = {1: 0x2f, 3: 0x27, 5: 0x26}[type];
+  const packet = makeAnnouncePacket(mixer).subarray(0, size);
+  packet[0x0a] = type;
+  packet[0x0b] = type === 3 ? 1 : 0;
+  packet.writeUInt16BE(size, 0x22);
+  if (type === 1) packet.set([192, 0, 2, 33, 16, 32, 48, 64, 80, 96, 1], 0x24);
+  if (type === 3) packet.set([3, 1, 0], 0x24);
+  if (type === 5) packet.set([33, 1], 0x24);
+  return packet;
+}
+
 function setup(t, devices = [], deferSend = () => false) {
   t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_800_000_000_000});
   const sent = [];
@@ -78,6 +93,73 @@ test('recognizes supported models conservatively and avoids occupied virtual IDs
   probe.start();
   advance(6600);
   assert.deepEqual(ready, [8]);
+});
+
+for (const type of [0x01, 0x03]) {
+  test(`yields during number negotiation on mixer packet 0x0${type}`, t => {
+    const {probe, sent, conflicts, ready, advance} = setup(t, [device(1)], p => p[0x0a] === 0 && p[0x24] === 1);
+    const packet = mixerReply(type);
+    const remote = {address: '192.0.2.33'};
+    probe.start();
+    probe.handlePacket(packet, remote);  // We have not begun a claim yet.
+    advance(3900);
+    assert.equal(sent.length, 4);
+    probe.handlePacket(packet.subarray(0, -1), remote);
+    assert.equal(conflicts.length, 0);
+    probe.handlePacket(packet, remote);
+    sent.at(-1).callback(null);  // Completion of the in-flight claim must not restart it.
+    advance(5000);
+    assert.match(conflicts[0], /编号分配/);
+    assert.equal(probe.getState().enabled, false);
+    assert.equal(sent.length, 4);
+    assert.deepEqual(ready, []);
+  });
+}
+
+test('normal confirmation is not a conflict and delayed mixer replies cannot disturb a settled probe', t => {
+  const {probe, conflicts, ready, advance} = setup(t, [device(1)]);
+  const remote = {address: '192.0.2.33'};
+  probe.start();
+  advance(5700);
+  probe.handlePacket(mixerReply(0x05), remote);
+  advance(900);
+  for (const type of [0x01, 0x03, 0x05]) probe.handlePacket(mixerReply(type), remote);
+  assert.deepEqual(ready, [7]);
+  assert.deepEqual(conflicts, []);
+  assert.equal(probe.getState().ready, true);
+});
+
+test('a second monitor must not claim a different number and read the same player concurrently', t => {
+  const peer = device(7, 'PDL-MONITOR');
+  const {probe, ready, sent, conflicts, advance, receive} = setup(t, [device(1)]);
+  probe.start();
+  advance(1500);
+  receive(peer);
+  advance(7000);
+  assert.deepEqual(ready, []);
+  assert.equal(sent.length, 0);
+  assert.match(conflicts[0], /另一台/);
+});
+
+test('also honors a peer already seen while the output bridge was starting', t => {
+  const {probe, ready, sent, conflicts, advance} = setup(t, [device(1, 'CDJ-2000NXS2'), device(2, 'PDL-MONITOR')]);
+  probe.start();
+  advance(7000);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(ready, []);
+  assert.match(conflicts[0], /另一台/);
+});
+
+test('an active duplicate discovered after packet loss stops further announcements', t => {
+  const {probe, ready, sent, conflicts, advance, receive} = setup(t, [device(1)]);
+  probe.start();
+  advance(6600);
+  assert.deepEqual(ready, [7]);
+  receive(device(8, 'PDL-MONITOR'));
+  advance(2000);
+  assert.equal(sent.length, 13);
+  assert.equal(probe.getState().ready, false);
+  assert.match(conflicts[0], /另一台/);
 });
 
 test('mixers and software alone never start a claim or shorten the player observation window', t => {

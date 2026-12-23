@@ -8,6 +8,11 @@ Versioning where practical.
 
 ### Changed
 
+- Reject occupied PRO DJ LINK ports and release partially bound listeners.
+  Leave touch audio port 50004 free. Withdraw during mixer number assignment
+  or when another PDL-MONITOR announces on a different host.
+- Include a bounded command history and virtual player packet counts in the
+  manual diagnostics export. Keep them off the LAN viewer stream.
 - Suspend reads across a shared USB or SD source during playback and loading.
   Cancel active work and wait for stable idle reports before resuming one
   session at a time. New track details may be delayed while protected.
@@ -19,6 +24,11 @@ Versioning where practical.
 
 ### Fixed
 
+- Require fresh owner and borrower status before querying shared media.
+  Guard USB 2, same-host player numbers and late empty-deck packets.
+- Preserve failure limits through temporary track ID loss and avoid repeating
+  completed empty reads after a late session error. Use the non-rekordbox
+  metadata command for unanalyzed files and audio CDs.
 - Preserve a completed result across a brief gap in track identity only when
   the same source and track return. Reset precise pitch on a real track change.
 - Keep a failing track's retry limit even when another track succeeds.
