@@ -953,8 +953,10 @@ test('desktop UI exposes one-click Arena connection status', () => {
   assert.match(renderer, /handleDeckLtcSourceClick/);
   assert.match(renderer, /preflight\.canAutoRoute/);
   assert.match(renderer, /timecodeDemoVirtualAudioId/);
-  assert.match(renderer, /toggleAdvancedView/);
-  assert.match(renderer, /contains\('view-advanced'\) \? 'monitor' : 'advanced'/);
+  for (const view of ['monitor', 'advanced', 'health']) {
+    assert.ok(html.includes(`id="${view}NavButton"`));
+    assert.ok(renderer.includes(`els.${view}NavButton.addEventListener('click', () => setActiveView('${view}'))`));
+  }
   assert.match(main, /monitor:reconfigureOutputs/);
   assert.match(main, /before-quit/);
   assert.match(main, /stopMonitorForShutdown/);
@@ -1095,6 +1097,7 @@ test('restores a newly routed LTC output when reconfiguration fails', async () =
 
 test('LAN web monitor refresh endpoint calls the monitor refresh callback', () => {
   const bridge = new BridgeService();
+  bridge.broadcastState({running: true, linkStatus: {mode: 'full', ready: true}});
   let refreshCalls = 0;
   bridge.options = {
     forceRefresh: () => {
@@ -1109,6 +1112,24 @@ test('LAN web monitor refresh endpoint calls the monitor refresh callback', () =
   assert.equal(response.statusCode, 200);
   assert.equal(refreshCalls, 1);
   assert.deepEqual(JSON.parse(response.body), {ok: true, result: {refreshed: 2}});
+});
+
+test('LAN web monitor refuses manual refresh without an active and ready full monitor', () => {
+  const bridge = new BridgeService();
+  bridge.options = {forceRefresh: () => assert.fail('unexpected active read')};
+  for (const monitor of [
+    null,
+    {running: true},
+    {running: true, linkStatus: {mode: 'passive', ready: true}},
+    {running: true, linkStatus: {mode: 'full', ready: false}},
+    {running: false, linkStatus: {mode: 'full', ready: true}}
+  ]) {
+    if (monitor) bridge.broadcastState(monitor);
+    const response = createMockResponse();
+    bridge.handleWebConsoleRequest({url: '/refresh', method: 'POST', headers: {host: 'localhost'}}, response);
+    assert.equal(response.statusCode, 409);
+    assert.equal(JSON.parse(response.body).ok, false);
+  }
 });
 
 test('LAN web monitor exports TCNet capture jsonl for automation', () => {

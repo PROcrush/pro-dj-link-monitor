@@ -12,104 +12,107 @@ timecode-oriented VJ workflows on PRO DJ LINK networks.
 > AlphaTheta Corporation, Pioneer Corporation/Pioneer DJ, TC Supply or
 > Resolume B.V.
 
-The project is source-first. Unsigned preview binaries are available from the
-[v1.4.4 prerelease](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4);
-signed and notarized binaries have not been released yet.
+## 2.0.0-rc.1 · Pre-release
 
-## Downloads
+**Start with Passive Listening (被动监听).** This build defaults to receiving
+PRO DJ LINK traffic without announcing a virtual player or querying a player's
+database. Opening the desktop app alone does not start monitoring.
 
-| Platform | Package | Architecture |
+Reports of players becoming unresponsive prompted changes to discovery and
+database reads. The cause remains unconfirmed. This candidate still needs
+testing with the affected hardware and firmware. Keep Full Monitoring off
+production networks until you have checked your exact setup away from a show.
+
+### [Download 2.0 RC1](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v2.0.0-rc.1)
+
+| Platform | Packages |
+| --- | --- |
+| macOS · Apple Silicon (arm64) | [DMG](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.dmg) · [ZIP](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.zip) |
+| Windows · x64 | [Installer](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-setup.exe) · [Portable](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-portable.exe) |
+
+Verify the [SHA-256 checksums](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/SHA256SUMS.txt) before opening a download. The Mac
+app is ad hoc signed and has no Developer ID signature or notarization.
+The Windows builds are unsigned. Gatekeeper or SmartScreen may show a warning.
+
+Check the version in About before testing. The older v1.4.4 preview lacks
+these safeguards.
+
+## Quick start with DJ equipment
+
+1. Connect the computer and the players or mixer to the same trusted wired LAN
+   switch. For a source checkout, run `npm ci`, then `npm start` from the project
+   directory. Allow Local Network access on macOS or the firewall prompt for a
+   trusted private network on Windows.
+2. While stopped, click **刷新网卡** if you have just plugged in an adapter. Select the wired IPv4 interface. Leave **被动监听** selected and
+   click **开始监听**.
+3. Open **设备诊断** (Device Diagnostics). Check the device numbers, the age of
+   the latest announcements and the incoming packet rate. An online player
+   can still lack track details or timing if it does not send them to the monitor.
+4. In **实时监看** (Live Monitor), use **1–4** to focus a deck and **Esc** to
+   return to the grid. The four deck panels show BPM, playback state, master and
+   on-air indicators, timing, artist, musical key, waveforms, beat grid and cues
+   when those fields are available.
+5. For track titles and waveforms, first stop monitoring. In a test setup,
+   choose a specific wired interface and **完整监看** (Full Monitoring), then
+   click **开始监听**. Wait for the virtual player to be ready before using **刷新曲库**
+   to reread track data. Selecting all interfaces only allows passive listening.
+6. Use **输出设置** (Output Settings) for the Web Console, OSC, Resolume Arena
+   and LTC routing. Local WebSocket and Web Console access use loopback by
+   default. Enable LAN access only for trusted viewers.
+
+**If a player becomes slow or unresponsive**, click **切回被动** to stop
+virtual player announcements and cancel database reads.
+Use **停止监听** to end monitoring and its outputs. Note whether the symptom began
+on launch, after clicking Start or during a track change. Avoid repeated
+refreshes and do not reproduce a failure during a performance.
+
+## What the modes send
+
+| Mode | PRO DJ LINK traffic | Available information |
 | --- | --- | --- |
-| macOS | DMG or ZIP | Apple Silicon (`arm64`) |
-| Windows | NSIS installer or portable EXE | x64 |
+| Passive Listening · 被动监听 | Receives existing packets only. No Virtual CDJ or DBServer requests. | Device announcements, beats and any available status or position packets. Titles, cues, waveforms and exact time may be missing. |
+| Full Monitoring · 完整监看 | Announces a virtual player on the selected subnet and opens TCP connections to eligible library sources. | Adds track metadata, waveforms, beat grids and cues when the source supports them. |
 
-The v1.4.4 files are an **unsigned preview release**. macOS Gatekeeper and
-Windows SmartScreen may show an unidentified-publisher warning. Verify the
-download against the release's `SHA256SUMS.txt` before opening it. Intel macOS
-and Windows ARM64 packages are not part of this release.
+Neither mode sends CDJ load, play, pause, master or sync commands.
+Passive listening applies to PRO DJ LINK. Web, WebSocket, OSC, Arena and LTC
+outputs have separate settings. Timing stays unavailable when no valid source
+exists. The monitor never substitutes `00:00:00:00` for missing time.
 
-> **Compatibility notice:** CDJ-3000X and CDJ-1500X have not been tested with
-> this project, so compatibility is currently unknown. While the monitor is
-> active, models earlier than CDJ-3000 are strictly limited to three physical
-> CDJs; CDJ-3000 and later generations can use up to five physical CDJs.
+### Full Monitoring safeguards
 
-## What it does
+- After detecting a peer, the monitor observes player numbers for three seconds
+  before claiming an unused number. It spaces out startup packets and sends one
+  broadcast per step to the selected subnet. Database reads wait for startup
+  to finish.
+- A number conflict, insufficient free numbers, too many players, loss of all
+  peers or a failed announcement causes a return to passive listening. The
+  monitor skips database reads for affected decks and sources in emergency mode
+  or with stale data.
+- Decks using the same track from the same library share a read. Different
+  tracks on one source run one at a time with a minimum 500 ms gap. The client
+  uses one DBServer session for metadata, the first usable waveform, beat grid
+  and cues. Automatic waveform selection prefers detailed data. Switching
+  styles reuses cached data and requests only the missing style when possible.
+- After consecutive source failures, automatic retries wait 10 and 20 seconds.
+  The third failure pauses that source. Check the equipment, then wait at
+  least 30 seconds before using **刷新曲库**. Stop, track changes and mode fallback
+  cancel reads that are no longer needed.
 
-- Monitors PRO DJ LINK device announcements, beat/status packets and DBServer
-  metadata visible on the selected local network.
-- Displays up to four decks with title, artist, BPM, playback state, timing,
-  artwork, waveform, beat grid and cue information when available.
-- Publishes canonical deck state through local WebSocket and optional OSC.
-- Provides a trusted-LAN web viewer when the user explicitly enables it.
-- Supports Resolume-oriented BPM/downbeat output and experimental TCNet
-  capture/research workflows.
-- Generates continuous LTC audio. Windows uses a native WASAPI helper for a
-  selected render endpoint such as VB-CABLE; macOS can use an installed
-  virtual-audio device.
+## Device compatibility and requirements
 
-Missing or stale timing remains unavailable. The application never converts a
-missing timing source into a false `00:00:00:00` value.
-
-## Safety model
-
-The monitor does **not** send CDJ load, play, pause, master, sync or track
-control commands.
-
-The application is not completely silent on the network:
-
-- Its Virtual CDJ compatibility probe announces a local presence so compatible
-  players can return metadata and waveform data.
-- Optional OSC, Arena, TCNet and LTC outputs transmit only when enabled.
-- Raw TCNet capture records observed packets for diagnostics.
-
-Use it on an isolated, trusted DJ/show-control network and test changes away
-from a live production first.
-
-## Quick start
-
-1. Connect the computer and CDJ/DJM equipment to the same wired LAN switch.
-2. Install dependencies and start the application:
-
-   ```sh
-   npm ci
-   npm start
-   ```
-
-3. Select the wired IPv4 interface connected to the DJ equipment, then start
-   monitoring.
-4. On first launch, allow Local Network access on macOS. On Windows, allow the
-   firewall prompt only for trusted private networks.
-5. Web/WS access is local-only by default. Enable trusted-LAN access in Advanced
-   settings only when another trusted device needs the viewer.
-
-Connected deck state, BPM and live transport information confirm basic
-monitoring. Titles, waveforms and cues additionally require a compatible
-player, the correct Virtual CDJ interface and accessible DBServer data.
-
-## Requirements
-
-- Node.js 22.12 or newer for development.
-- macOS or Windows. Linux is not currently supported.
-- A wired IPv4 interface on the same trusted LAN as the DJ equipment.
-- Optional Resolume Arena, BlackHole or VB-CABLE installations are provided
-  and licensed separately by their vendors.
-
-## Device compatibility and deck-count guidance
-
-- **CDJ-3000X:** not tested; compatibility is unknown.
-- **CDJ-1500X:** not tested; compatibility is unknown.
-- **Models earlier than CDJ-3000:** strict maximum of three physical CDJs
-  alongside the monitor.
-- **CDJ-3000 and later generations:** maximum of five physical CDJs alongside
-  the monitor.
-- Player firmware, mixer/network topology and device-number allocation can all
-  affect interoperability. Test the exact show setup away from production.
-
-The monitor's Virtual CDJ compatibility layer announces a logical player
-identity so compatible equipment can return metadata and waveform data. The
-device-count limits above account for that virtual identity. The five-player
-capacity guidance for the CDJ-3000 generation and later does not confirm
-compatibility for individually untested models such as CDJ-3000X or CDJ-1500X.
+- Use macOS or Windows and a wired IPv4 interface. Source development requires
+  Node.js 22.12 or later. Linux is unsupported.
+- Full Monitoring allows up to **three physical players** if any player requires
+  a standard number (1–4), including earlier CDJs. The virtual player needs a
+  free number. A network with only recognized CDJ-3000, CDJ-3000X or XDJ-AZ
+  players uses a **five-player** limit. The desktop shows decks 1–4.
+- **CDJ-3000X and CDJ-1500X remain untested.** A model name or capacity rule
+  does not establish compatibility. Check firmware, player numbers, USB sharing
+  and mixer or switch topology with the actual equipment.
+- Resolume Arena, BlackHole and VB-CABLE are supplied and licensed separately.
+  Continuous LTC output can use a Windows WASAPI endpoint such as VB-CABLE or
+  an installed macOS virtual audio device. Experimental TCNet capture remains
+  available in the protocol modules.
 
 ## Develop from source
 
@@ -119,20 +122,20 @@ npm test
 npm start
 ```
 
-The test suite is fixture-driven and does not require physical DJ hardware.
-Native endpoint routing and actual LTC lock still require platform and hardware
-smoke tests.
+The tests exercise protocol and queue behavior. Confirm playback stability,
+native audio routing and LTC lock on the target equipment before show use.
 
 ## Network surfaces
 
 | Surface | Default | Bind/destination | Notes |
 | --- | --- | --- | --- |
-| PRO DJ LINK UDP | listening while monitor runs | selected local interface | Ports 50000, 50001, 50002 and 50004 |
-| TCNet UDP capture | listening while monitor runs | local interfaces | Ports 60000, 60001, 60002, 65023 and 65024 |
+| PRO DJ LINK UDP | receive while running | IPv4 wildcard bind, selected subnet filtering when configured | Ports 50000, 50001, 50002 and 50004. Only Full Monitoring announces on 50000. |
+| DBServer TCP | Full Monitoring only | source IP bound to the selected interface | Port 12523 for discovery, then the returned service port |
+| TCNet UDP capture | off in the desktop configuration | local interfaces | Experimental ports 60000, 60001, 60002, 65023 and 65024 |
 | WebSocket | enabled | `127.0.0.1:7071` | Local JSON state output |
 | Web Console | enabled | `127.0.0.1:7072` | LAN binding requires explicit trusted-LAN opt-in |
 | OSC | disabled | `127.0.0.1:9000` | User-configurable destination |
-| Arena Web API | disabled | `127.0.0.1:8080` | BPM/downbeat fallback; no continuous clip scrubbing by default |
+| Arena Web API | disabled | `127.0.0.1:8080` | BPM/downbeat fallback without continuous clip scrubbing by default |
 | Audio LTC | disabled | selected audio endpoint | Virtual/physical routing must be explicitly configured |
 
 The trusted-LAN Web Console does not provide account authentication or TLS.
@@ -142,11 +145,11 @@ untrusted Wi-Fi/VLAN. See [SECURITY.md](SECURITY.md).
 ## Timing and outputs
 
 Deck timing is computed once and shared by the desktop UI, LAN viewer, OSC,
-Arena and LTC outputs. Absolute-position packets are preferred when fresh;
-beat-grid timing can provide a fallback. Paused decks hold their last valid
+Arena and LTC outputs. Recent absolute-position packets take priority.
+Beat-grid timing can provide a fallback. Paused decks hold their last valid
 anchor instead of continuing to drift.
 
-Useful OSC fields include:
+### OSC fields
 
 - `/vj/deck/{deck}/timingValid`
 - `/vj/deck/{deck}/timecode`
@@ -162,13 +165,13 @@ canonical deck, OSC or TCNet time.
 
 ## Build applications
 
-macOS Apple Silicon:
+### macOS Apple Silicon
 
 ```sh
 npm run package:mac
 ```
 
-macOS Intel:
+### macOS Intel
 
 ```sh
 npm run package:mac:x64
@@ -178,8 +181,10 @@ Public macOS distribution requires Developer ID signing and notarization. The
 macOS LTC helper is compiled with `/usr/bin/swift`, so Xcode Command Line Tools
 are required for that development path.
 
-Windows x64 builds must run in a native Windows 10/11 environment with Visual
-Studio 2022 Build Tools (Desktop development with C++) and CMake:
+### Windows x64
+
+Use a native Windows 10/11 environment with Visual Studio 2022 Build Tools
+(Desktop development with C++) and CMake.
 
 ```bat
 npm run package:win
@@ -211,13 +216,23 @@ from its official repository when running the macOS driver lab.
 
 ## Capture and diagnostic privacy
 
-TCNet and PRO DJ LINK captures may contain timestamps, private IP addresses,
-device models and track metadata. Do not attach a live capture to a public
-issue. Create a small synthetic fixture or sanitize every identifying field.
+In **设备诊断**, click **导出诊断** to save the redacted JSON report. It includes device
+numbers and model labels, announcement age, packet and read counters, queued
+work, recent read duration and events. The JSON file also records the app
+version, export time and current monitoring mode. It omits IP and MAC
+addresses, track titles, local paths and raw exceptions.
 
-Automatic waveform failure logs are reduced before being persisted to disk.
-An explicit user export can contain more detail and must be reviewed before
-sharing.
+During a fresh passive session the read count should stay at zero. Switching
+from full to passive cancels pending work and keeps the counters from the
+earlier part of the session. Cancelled reads count as attempts only. Paused or
+delayed work can remain queued. Export before restarting monitoring, which
+resets the counters.
+
+Review the report before sharing. Include the app version, operating system,
+player models and firmware, player numbers, USB source, monitoring mode and
+whether audio stopped or only the display froze. Raw TCNet or PRO DJ LINK
+captures, waveform logs and full state exports can contain private network or
+track data. Keep those files out of public issues.
 
 ## Contributing
 

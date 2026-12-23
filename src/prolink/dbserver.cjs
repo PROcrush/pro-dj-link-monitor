@@ -65,108 +65,125 @@ const MENU_ITEM_TYPES = Object.freeze({
 });
 
 async function requestTrackData(options = {}) {
-  const host = options.host;
-  const targetPlayer = Number(options.targetPlayer || options.deviceId || 0);
-  const posingPlayer = Number(options.posingPlayer || targetPlayer || 1);
-  const slot = Number(options.slot || 0);
-  const trackType = Number(options.trackType || 1);
-  const trackId = Number(options.trackId || 0);
-  const timeoutMs = Number(options.timeoutMs || DEFAULT_TIMEOUT_MS);
-
-  if (!host || !targetPlayer || !slot || !trackId) return null;
-
-  const port = await queryDbServerPort(host, timeoutMs);
-  if (!port || port === 0xffff) return null;
-
-  const session = await connectDbServer({host, port, targetPlayer, posingPlayer, timeoutMs});
+  const data = {};
+  let dbPort;
   try {
-    const track = {posingPlayer, slot, trackType, trackId};
-    const metadata = await requestMetadata(session, track);
-    const waveforms = options.waveform === false ? [] : await requestWaveforms(session, track);
-    const beatGrid = options.beatGrid === false ? null : await tryRequestWaveform(() => requestBeatGrid(session, track));
-    const cues = options.cues === false ? null : await tryRequestWaveform(() => requestCueList(session, track));
-    const artwork = options.artwork === false ? null : await tryRequestWaveform(() => requestAlbumArt(session, {
-      ...track,
-      artworkId: metadata?.artworkId || 0
-    }));
-    return {metadata, waveform: waveforms[0] || null, waveforms, beatGrid, cues, artwork, dbPort: port};
-  } finally {
-    await session.close();
+    return await withTrackSession(options, async (session, track, port) => {
+      dbPort = port;
+      data.metadata = options.metadata === false ? null : await requestMetadata(session, track);
+      data.waveform = options.waveform === false ? null : await requestWaveform(session, track, options);
+      data.beatGrid = options.beatGrid === false ? null : await requestBeatGrid(session, track);
+      data.cues = options.cues === false ? null : await requestCueList(session, track);
+      data.artwork = options.artwork === false ? null : await requestAlbumArt(session, {
+        ...track,
+        artworkId: data.metadata?.artworkId || 0
+      });
+      return {...data, waveforms: data.waveform ? [data.waveform] : []};
+    });
+  } catch (error) {
+    // Preserve completed reads without turning a broken connection into success.
+    // A cancelled request may belong to a track that has already been replaced.
+    if (!options.signal?.aborted && error instanceof Error) {
+      const completed = Object.entries(data).filter(([, value]) => value != null);
+      if (completed.length) {
+        error.partialData = {...Object.fromEntries(completed), dbPort};
+        if (data.waveform) error.partialData.waveforms = [data.waveform];
+      }
+    }
+    throw error;
   }
 }
 
 async function requestTrackCues(options = {}) {
+  return withTrackSession(options, async (session, track) => ({cues: await requestCueList(session, track)}));
+}
+
+async function withTrackSession(options, readTrack) {
   const host = options.host;
   const targetPlayer = Number(options.targetPlayer || options.deviceId || 0);
   const posingPlayer = Number(options.posingPlayer || targetPlayer || 1);
   const slot = Number(options.slot || 0);
   const trackType = Number(options.trackType || 1);
   const trackId = Number(options.trackId || 0);
-  const timeoutMs = Number(options.timeoutMs || DEFAULT_TIMEOUT_MS);
-
   if (!host || !targetPlayer || !slot || !trackId) return null;
 
-  const port = await queryDbServerPort(host, timeoutMs);
-  if (!port || port === 0xffff) return null;
+  return withDeadline(options.timeoutMs, options.signal, async (signal) => {
+    const port = await readDbServerPort(host, signal, options.localAddress);
+    if (!port || port === 0xffff) return null;
 
-  const session = await connectDbServer({host, port, targetPlayer, posingPlayer, timeoutMs});
-  try {
-    const cues = await tryRequestWaveform(() => requestCueList(session, {posingPlayer, slot, trackType, trackId}));
-    return {cues, dbPort: port};
-  } finally {
-    await session.close();
-  }
-}
+    return withSocket({host, port, signal, localAddress: options.localAddress}, async (session) => {
+      session.socket.setNoDelay(true);
+      await writeAll(session.socket, numberField(1, 4));
+      const greeting = await readField(session);
+      if (greeting.kind !== 'number' || greeting.value !== 1) throw new Error('Unexpected dbserver greeting response');
 
-async function queryDbServerPort(host, timeoutMs = DEFAULT_TIMEOUT_MS) {
-  const socket = net.createConnection({host, port: DB_QUERY_PORT, timeout: timeoutMs});
-  socket.setTimeout(timeoutMs, () => socket.destroy(new Error('dbserver query timeout')));
-  await onceConnect(socket);
-  await writeAll(socket, DB_QUERY_PACKET);
-  const reader = makeReader(socket);
-  const response = await reader.readExact(2);
-  socket.destroy();
-  return response.readUInt16BE(0);
-}
+      await sendMessage(session, 0xfffffffe, MESSAGE_TYPES.setupRequest, [numberArg(posingPlayer, 4)]);
+      const setup = await readMessage(session);
+      if (setup.type !== MESSAGE_TYPES.menuAvailable || setup.args[1]?.value !== targetPlayer) {
+        throw new Error(`Unexpected dbserver setup response from ${host}:${port}`);
+      }
 
-async function connectDbServer({host, port, targetPlayer, posingPlayer, timeoutMs = DEFAULT_TIMEOUT_MS}) {
-  const socket = net.createConnection({host, port, timeout: timeoutMs});
-  socket.setTimeout(timeoutMs, () => socket.destroy(new Error('dbserver socket timeout')));
-  await onceConnect(socket);
-  socket.setNoDelay(true);
-  const session = {
-    socket,
-    reader: makeReader(socket),
-    tx: 0,
-    close: async () => {
+      const data = await readTrack(session, {posingPlayer, slot, trackType, trackId}, port);
       try {
         await sendMessage(session, 0xfffffffe, MESSAGE_TYPES.teardownRequest, []);
       } catch (_error) {
-        // The player often closes the socket immediately after teardown.
+        // Players may close the connection immediately after teardown.
       }
-      socket.destroy();
-    }
-  };
+      return {...data, dbPort: port};
+    });
+  });
+}
 
-  await writeAll(socket, numberField(1, 4));
-  const greeting = await readField(session);
-  if (greeting.kind !== 'number' || greeting.value !== 1) throw new Error('Unexpected dbserver greeting response');
+async function queryDbServerPort(host, timeoutMs, signal, localAddress) {
+  return withDeadline(timeoutMs, signal, (activeSignal) => readDbServerPort(host, activeSignal, localAddress));
+}
 
-  await sendMessage(session, 0xfffffffe, MESSAGE_TYPES.setupRequest, [numberArg(posingPlayer, 4)]);
-  const setup = await readMessage(session);
-  if (setup.type !== MESSAGE_TYPES.menuAvailable || setup.args[1]?.value !== targetPlayer) {
-    throw new Error(`Unexpected dbserver setup response from ${host}:${port}`);
+async function readDbServerPort(host, signal, localAddress) {
+  return withSocket({host, port: DB_QUERY_PORT, signal, localAddress}, async ({socket, reader}) => {
+    await writeAll(socket, DB_QUERY_PACKET);
+    const response = await reader.readExact(2);
+    return response.readUInt16BE(0);
+  });
+}
+
+// One deadline covers discovery and all reads, even if the player keeps trickling data.
+async function withDeadline(timeoutMs, signal, task) {
+  const deadline = new AbortController();
+  const activeSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  const timer = setTimeout(() => deadline.abort(new Error('dbserver request timeout')), Number(timeoutMs) || DEFAULT_TIMEOUT_MS);
+  try {
+    const result = await task(activeSignal);
+    activeSignal.throwIfAborted();
+    return result;
+  } catch (error) {
+    activeSignal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  return session;
+async function withSocket({host, port, signal, localAddress}, task) {
+  signal.throwIfAborted();
+  const socket = net.createConnection({host, port, localAddress: localAddress || undefined});
+  const reader = makeReader(socket);
+  const cancel = () => socket.destroy();
+  signal.addEventListener('abort', cancel, {once: true});
+  try {
+    await socketOperation(socket, (done) => socket.once('connect', done));
+    return await task({socket, reader, tx: 0});
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!socket.destroyed) socket.destroy();
+  }
 }
 
 async function requestMetadata(session, track) {
   const tx = nextTx(session);
   const rmst = buildRmst(track.posingPlayer, MENU_IDS.main, track.slot, track.trackType);
   await sendMessage(session, tx, MESSAGE_TYPES.rekordboxMetadataRequest, [numberArg(rmst), numberArg(track.trackId)]);
-  const available = await readMessage(session);
-  if (available.type !== MESSAGE_TYPES.menuAvailable) return null;
+  const available = await readResponse(session, tx, MESSAGE_TYPES.menuAvailable);
+  if (!available) return null;
   const count = available.args[1]?.value || 0;
   if (!count || count === 0xffffffff) return null;
 
@@ -179,47 +196,27 @@ async function requestMetadata(session, track) {
   return parseMetadataItems(items);
 }
 
-async function requestWaveformPreviews(session, track) {
-  const waveforms = [];
-  const threeBand = await tryRequestWaveform(() => requestThreeBandWaveformPreview(session, track));
-  if (threeBand) waveforms.push(threeBand);
+const WAVEFORM_READERS = [
+  {style: 'three-band', detail: requestThreeBandWaveformDetail, preview: requestThreeBandWaveformPreview},
+  {style: 'rgb', detail: requestRgbWaveformDetail, preview: requestRgbWaveformPreview},
+  {style: 'blue', detail: requestBlueWaveformDetail, preview: requestBlueWaveformPreview}
+];
 
-  const rgb = await tryRequestWaveform(() => requestRgbWaveformPreview(session, track));
-  if (rgb) waveforms.push(rgb);
-
-  const blue = await tryRequestWaveform(() => requestBlueWaveformPreview(session, track));
-  if (blue) waveforms.push(blue);
-
-  return waveforms;
-}
-
-async function requestWaveforms(session, track) {
-  const previews = await requestWaveformPreviews(session, track);
-  const details = [];
-
-  const threeBandDetail = await tryRequestWaveform(() => requestThreeBandWaveformDetail(session, track));
-  if (threeBandDetail) details.push(threeBandDetail);
-
-  const rgbDetail = await tryRequestWaveform(() => requestRgbWaveformDetail(session, track));
-  if (rgbDetail) details.push(rgbDetail);
-
-  const blueDetail = await tryRequestWaveform(() => requestBlueWaveformDetail(session, track));
-  if (blueDetail) details.push(blueDetail);
-
-  return [...previews, ...details];
-}
-
-async function tryRequestWaveform(request) {
-  try {
-    return await request();
-  } catch (_error) {
-    return null;
+async function requestWaveform(session, track, {waveformMode, waveformFallback = true}) {
+  // A selected style takes precedence. In auto mode preserve timing by preferring
+  // any available detailed waveform over a low-resolution preview.
+  const preferred = WAVEFORM_READERS.find((reader) => reader.style === waveformMode);
+  const others = waveformFallback ? WAVEFORM_READERS.filter((reader) => reader !== preferred) : [];
+  const requests = [
+    ...(preferred ? [preferred.detail, preferred.preview] : []),
+    ...others.map((reader) => reader.detail),
+    ...others.map((reader) => reader.preview)
+  ];
+  for (const request of requests) {
+    const waveform = await request(session, track);
+    if (waveform?.points.length) return waveform;
   }
-}
-
-async function requestWaveformPreview(session, track) {
-  const waveforms = await requestWaveformPreviews(session, track);
-  return waveforms[0] || null;
+  return null;
 }
 
 async function requestBlueWaveformPreview(session, track) {
@@ -231,8 +228,8 @@ async function requestBlueWaveformPreview(session, track) {
     numberArg(track.trackId),
     numberArg(0)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.wavePreview) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.wavePreview);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
   return decodeBlueWaveformPreview(bytes);
@@ -270,8 +267,8 @@ async function requestBlueWaveformDetail(session, track) {
     numberArg(track.trackId),
     numberArg(0)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.waveDetail) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.waveDetail);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || bytes.length <= 19) return null;
   return decodeBlueWaveformDetail(bytes);
@@ -284,17 +281,17 @@ async function requestBeatGrid(session, track) {
     numberArg(rmst),
     numberArg(track.trackId)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.beatGrid) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.beatGrid);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || bytes.length <= 20) return null;
   return decodeBeatGrid(bytes);
 }
 
 async function requestCueList(session, track) {
-  const extended = await tryRequestWaveform(() => requestExtendedCueList(session, track));
+  const extended = await requestExtendedCueList(session, track);
   if (extended) return extended;
-  return await tryRequestWaveform(() => requestLegacyCueList(session, track));
+  return requestLegacyCueList(session, track);
 }
 
 async function requestExtendedCueList(session, track) {
@@ -305,10 +302,11 @@ async function requestExtendedCueList(session, track) {
     numberArg(track.trackId),
     numberArg(0)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.cueListExt) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.cueListExt);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
-  const entryCount = response.args[4]?.value || 0;
+  const entryCount = response.args[4]?.value;
+  if (entryCount === 0) return normalizeCueList([], 'extended');
   if (!Buffer.isBuffer(bytes) || !bytes.length || !entryCount) return null;
   return decodeExtendedCueList(bytes, entryCount);
 }
@@ -320,8 +318,8 @@ async function requestLegacyCueList(session, track) {
     numberArg(rmst),
     numberArg(track.trackId)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.cueList) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.cueList);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
   return decodeLegacyCueList(bytes);
@@ -335,8 +333,8 @@ async function requestAlbumArt(session, track) {
     numberArg(rmst),
     numberArg(track.artworkId)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type !== MESSAGE_TYPES.albumArt) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.albumArt);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
   return decodeAlbumArt(bytes, track.artworkId);
@@ -351,9 +349,8 @@ async function requestAnlzWaveformPreview(session, track, tagType, fileType) {
     numberArg(tagType),
     numberArg(fileType)
   ]);
-  const response = await readMessage(session);
-  if (response.tx !== tx || response.type === MESSAGE_TYPES.unavailable) return null;
-  if (response.type !== MESSAGE_TYPES.anlzTag) return null;
+  const response = await readResponse(session, tx, MESSAGE_TYPES.anlzTag);
+  if (!response) return null;
   const bytes = response.args[3]?.value;
   if (!Buffer.isBuffer(bytes) || bytes.length <= 28) return null;
   return bytes;
@@ -370,8 +367,8 @@ async function renderMenuItems(session, {rmst, count}) {
     numberArg(0)
   ]);
 
-  const header = await readMessage(session);
-  if (header.tx !== tx || header.type !== MESSAGE_TYPES.menuHeader) return [];
+  const header = await readResponse(session, tx, MESSAGE_TYPES.menuHeader);
+  if (!header) return [];
 
   const items = [];
   for (;;) {
@@ -859,6 +856,14 @@ async function sendMessage(session, tx, type, args) {
   ]));
 }
 
+async function readResponse(session, tx, expectedType) {
+  const message = await readMessage(session);
+  if (message.tx !== tx) throw new Error('Received dbserver response with wrong transaction id');
+  if (message.type === MESSAGE_TYPES.unavailable) return null;
+  if (message.type !== expectedType) throw new Error(`Unexpected dbserver response type ${message.type}`);
+  return message;
+}
+
 async function readMessage(session) {
   const start = await readField(session);
   if (start.kind !== 'number' || start.value !== MESSAGE_START) throw new Error('Invalid dbserver message start');
@@ -939,6 +944,7 @@ function decodeUtf16Be(bytes) {
 
 function makeReader(socket) {
   let buffer = Buffer.alloc(0);
+  let failure = null;
   const waiters = [];
 
   socket.on('data', (chunk) => {
@@ -958,11 +964,13 @@ function makeReader(socket) {
   }
 
   function rejectAll(error) {
+    failure ||= error;
     while (waiters.length) waiters.shift().reject(error);
   }
 
   return {
     readExact(size) {
+      if (failure) return Promise.reject(failure);
       if (buffer.length >= size) {
         const out = buffer.subarray(0, size);
         buffer = buffer.subarray(size);
@@ -975,18 +983,24 @@ function makeReader(socket) {
   };
 }
 
-function onceConnect(socket) {
+function socketOperation(socket, start) {
   return new Promise((resolve, reject) => {
-    socket.once('connect', resolve);
-    socket.once('error', reject);
-    socket.once('timeout', () => reject(new Error('dbserver connection timeout')));
+    const closed = () => done(new Error('dbserver socket closed'));
+    function done(error) {
+      socket.off('close', closed);
+      socket.off('error', done);
+      if (error) reject(error);
+      else resolve();
+    }
+    if (socket.destroyed) return closed();
+    socket.once('close', closed);
+    socket.once('error', done);
+    start(done);
   });
 }
 
 function writeAll(socket, buffer) {
-  return new Promise((resolve, reject) => {
-    socket.write(buffer, (error) => error ? reject(error) : resolve());
-  });
+  return socketOperation(socket, (done) => socket.write(buffer, done));
 }
 
 module.exports = {

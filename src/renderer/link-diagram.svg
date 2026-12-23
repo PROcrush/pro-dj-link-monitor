@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="560" height="300" viewBox="0 0 560 300" fill="none" stroke="#72828d"
+     stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
+  <title>两台碟机和一台调音台通过网线连接到交换机</title>
+  <defs>
+    <g id="port">
+      <rect x="-5" y="-3" width="10" height="6" rx="1" fill="#101418" stroke="#62737d"/>
+      <path d="M-2-1h4" stroke="#43535f"/>
+    </g>
+    <g id="socket">
+      <path d="M-3-5h6v5h-6z M-1.5-7h3v2h-3z" fill="#172027"/>
+    </g>
+    <g id="screw" stroke="#485661">
+      <circle r="1.1"/>
+    </g>
+    <g id="knob">
+      <path d="M-4.6 4.5a6.5 6.5 0 1 1 9.2 0" stroke="#42515c"/>
+      <circle r="4.5" fill="#151c22"/>
+      <path d="M0-4v2.6" stroke="#9aabb5" stroke-width="1.2"/>
+    </g>
+    <g id="key">
+      <rect x="-4.5" y="-2.5" width="9" height="5" rx="1.2"/>
+    </g>
+    <g id="transport">
+      <circle r="9"/>
+      <circle r="6.7" stroke="#42515c"/>
+    </g>
+    <g id="jog-ticks" stroke-width=".95">
+      <path d="M0-44v3.5" stroke="#9dabb4"/>
+      <path d="M2.88-43.9l-.13 2 M5.74-43.62l-.26 1.98 M8.58-43.15l-.39 1.96
+               M11.39-42.5l-.52 1.93 M14.14-41.67l-.64 1.9" stroke="#596a75"/>
+    </g>
+    <g id="jog-quarter">
+      <use xlink:href="#jog-ticks"/>
+      <use xlink:href="#jog-ticks" transform="rotate(22.5)"/>
+      <use xlink:href="#jog-ticks" transform="rotate(45)"/>
+      <use xlink:href="#jog-ticks" transform="rotate(67.5)"/>
+    </g>
+    <g id="jog">
+      <circle r="47.5" stroke="#889ba7" stroke-width="1.25"/>
+      <circle r="45.5" stroke="#3c4a54"/>
+      <use xlink:href="#jog-quarter"/>
+      <use xlink:href="#jog-quarter" transform="rotate(90)"/>
+      <use xlink:href="#jog-quarter" transform="rotate(180)"/>
+      <use xlink:href="#jog-quarter" transform="rotate(270)"/>
+      <circle r="39.5" stroke="#61737f"/>
+      <circle r="36.5" fill="#151d23" stroke="#34444f"/>
+      <circle r="18.5" stroke="#6b7d89"/>
+      <circle r="16" stroke="#374751" fill="#10161b"/>
+      <path d="M0-36v4 M-3-33h6" stroke="#728691"/>
+    </g>
+    <g id="player">
+      <use xlink:href="#socket" x="78"/>
+      <rect width="156" height="210" rx="7" fill="#131a20" stroke="#81919b" stroke-width="1.2"/>
+      <path d="M1 203q0 6 7 6h140q7 0 7-6 M1 70h154" stroke="#3a4750"/>
+      <use xlink:href="#screw" x="5" y="5"/>
+      <use xlink:href="#screw" x="151" y="5"/>
+      <use xlink:href="#screw" x="5" y="204"/>
+      <use xlink:href="#screw" x="151" y="204"/>
+      <!-- Recessed display, media slot and browse encoder -->
+      <rect x="22" y="8" width="99" height="55" rx="3" stroke="#546671"/>
+      <rect x="25.5" y="11.5" width="92" height="48" rx="1.5" fill="#0e1318" stroke="#394854"/>
+      <rect x="7" y="12" width="9" height="20" rx="2" stroke="#596a74"/>
+      <rect x="10" y="16" width="3" height="11" rx=".5" stroke="#42515a"/>
+      <path d="M8 39h7 M8 45h7 M8 51h7 M8 57h7"/>
+      <use xlink:href="#key" x="131" y="13"/>
+      <use xlink:href="#key" x="144" y="13"/>
+      <circle cx="137.5" cy="33" r="10" stroke="#52636e"/>
+      <circle cx="137.5" cy="33" r="7.5"/>
+      <use xlink:href="#key" x="131" y="52"/>
+      <use xlink:href="#key" x="144" y="52"/>
+      <path d="M127 61h21" stroke="#485862"/>
+      <!-- Loop controls and cue bank -->
+      <path d="M30 78h5 M49 78h4 M87 78h15" stroke="#41505a"/>
+      <circle cx="25" cy="78" r="4"/>
+      <circle cx="40" cy="78" r="4"/>
+      <use xlink:href="#key" x="60" y="78"/>
+      <use xlink:href="#key" x="74" y="78"/>
+      <use xlink:href="#key" x="115" y="78"/>
+      <use xlink:href="#key" x="130" y="78"/>
+      <use xlink:href="#key" x="144" y="78"/>
+      <rect x="6" y="86" width="15" height="65" rx="3" stroke="#3d4b54"/>
+      <g stroke="#62747f">
+        <use xlink:href="#key" x="13.5" y="93"/>
+        <use xlink:href="#key" x="13.5" y="103"/>
+        <use xlink:href="#key" x="13.5" y="113"/>
+        <use xlink:href="#key" x="13.5" y="123"/>
+        <use xlink:href="#key" x="13.5" y="133"/>
+        <use xlink:href="#key" x="13.5" y="143"/>
+      </g>
+      <use xlink:href="#jog" x="76" y="137"/>
+      <use xlink:href="#transport" x="16" y="168"/>
+      <use xlink:href="#transport" x="16" y="191"/>
+      <path d="M14 188l4.5 3-4.5 3z" fill="#84959f" stroke="none"/>
+      <!-- Pitch slider -->
+      <use xlink:href="#knob" x="139" y="94"/>
+      <rect x="137" y="109" width="3" height="72" rx="1.5" fill="#101418" stroke="#495c67"/>
+      <path d="M132 109h-4 M132 115h-2 M132 121h-2 M132 127h-4 M132 133h-2 M132 139h-2
+               M132 145h-5 M132 151h-2 M132 157h-2 M132 163h-4 M132 169h-2 M132 175h-2 M132 181h-4" stroke="#586975"/>
+      <rect x="132" y="140" width="13" height="10" rx="1.3" fill="#1e2930"/>
+      <path d="M133 145h11" stroke="#8fa4af"/>
+      <circle cx="139" cy="193" r="4.5"/>
+      <path d="M114 191h8v6h-8z M101 191h8v6h-8z M33 194h12" stroke="#5d6e78"/>
+    </g>
+    <g id="meter" stroke="#4a5e69" stroke-width="1.25">
+      <path d="M0 0h2 M0 4h2 M0 8h2 M0 12h2 M0 16h2 M0 20h2 M0 24h2 M0 28h2
+               M0 32h2 M0 36h2 M0 40h2 M0 44h2 M0 48h2 M0 52h2 M0 56h2 M0 60h2"/>
+    </g>
+    <g id="channel">
+      <rect x="-7" y="10" width="14" height="4" rx="1.2" stroke="#52636d"/>
+      <path d="M0 9v6"/>
+      <use xlink:href="#knob" y="26"/>
+      <use xlink:href="#meter" x="9.5" y="39"/>
+      <use xlink:href="#knob" y="46"/>
+      <use xlink:href="#knob" y="65"/>
+      <use xlink:href="#knob" y="84"/>
+      <circle cy="105" r="7" fill="#151e23"/>
+      <path d="M0 98v3" stroke="#98aab3" stroke-width="1.25"/>
+      <use xlink:href="#key" y="121"/>
+      <path d="M0 132v43 M-5.5 132h-4 M-5.5 138h-2 M-5.5 144h-2 M-5.5 150h-4
+               M-5.5 156h-2 M-5.5 162h-2 M-5.5 168h-4 M-5.5 174h-2" stroke="#4f626c"/>
+      <rect x="-6.5" y="161.5" width="13" height="9" rx="1.4" fill="#1d282e"/>
+      <path d="M-5 166h10" stroke="#909fa9"/>
+      <path d="M-6 183h12" stroke="#495b66" stroke-width="2"/>
+      <rect x="-2" y="181.5" width="4" height="3" rx=".6" fill="#6a7b84" stroke="none"/>
+    </g>
+    <g id="mixer">
+      <use xlink:href="#socket" x="90"/>
+      <rect width="180" height="210" rx="6" fill="#131a20" stroke="#81919b" stroke-width="1.2"/>
+      <use xlink:href="#screw" x="5" y="5"/>
+      <use xlink:href="#screw" x="175" y="5"/>
+      <use xlink:href="#screw" x="5" y="204"/>
+      <use xlink:href="#screw" x="175" y="204"/>
+      <path d="M30 5v199 M60 5v183 M90 5v183 M120 5v183 M150 5v199 M35 190h110" stroke="#354550"/>
+      <use xlink:href="#channel" x="45"/>
+      <use xlink:href="#channel" x="75"/>
+      <use xlink:href="#channel" x="105"/>
+      <use xlink:href="#channel" x="135"/>
+      <!-- Crossfader -->
+      <path d="M59 198h62" stroke="#415560" stroke-width="2.4"/>
+      <rect x="85.5" y="192.5" width="9" height="11" rx="1.2" fill="#1d282e"/>
+      <path d="M90 194v8" stroke="#909fa9"/>
+      <!-- Mic, colour effects and headphone controls -->
+      <use xlink:href="#knob" x="15" y="17"/>
+      <use xlink:href="#knob" x="15" y="34"/>
+      <use xlink:href="#knob" x="15" y="51"/>
+      <path d="M6 64h18 M6 150h18" stroke="#40515a"/>
+      <g stroke="#657884">
+        <use xlink:href="#key" x="10" y="77"/>
+        <use xlink:href="#key" x="21" y="77"/>
+        <use xlink:href="#key" x="10" y="89"/>
+        <use xlink:href="#key" x="21" y="89"/>
+        <use xlink:href="#key" x="10" y="101"/>
+        <use xlink:href="#key" x="21" y="101"/>
+      </g>
+      <use xlink:href="#knob" x="15" y="120"/>
+      <use xlink:href="#knob" x="15" y="138"/>
+      <use xlink:href="#knob" x="15" y="164"/>
+      <use xlink:href="#knob" x="15" y="181"/>
+      <circle cx="15" cy="196" r="3" stroke="#536974"/>
+      <!-- Master and effects -->
+      <circle cx="165" cy="17" r="7.5"/>
+      <path d="M165 10v4" stroke="#98aab3"/>
+      <use xlink:href="#meter" x="161" y="32"/>
+      <use xlink:href="#meter" x="167" y="32"/>
+      <rect x="155.5" y="101" width="19" height="16" rx="2" stroke="#455762" fill="#0e1318"/>
+      <use xlink:href="#key" x="159" y="126"/>
+      <use xlink:href="#key" x="170" y="126"/>
+      <use xlink:href="#knob" x="165" y="140"/>
+      <use xlink:href="#knob" x="165" y="157"/>
+      <use xlink:href="#knob" x="165" y="174"/>
+      <circle cx="165" cy="193" r="7"/>
+      <circle cx="165" cy="193" r="4.5" stroke="#394954"/>
+    </g>
+  </defs>
+  <!-- Three independent Ethernet links -->
+  <g stroke="#5b7780" stroke-width="1.35">
+    <path d="M253 33v7q0 11-11 11H109q-14 0-14 14v5"/>
+    <path d="M280 33v37"/>
+    <path d="M307 33v7q0 11 11 11h133q14 0 14 14v5"/>
+  </g>
+  <rect x="233" y="10" width="94" height="23" rx="4" fill="#152026" stroke="#71848d"/>
+  <use xlink:href="#port" x="253" y="24"/>
+  <use xlink:href="#port" x="266.5" y="24"/>
+  <use xlink:href="#port" x="280" y="24"/>
+  <use xlink:href="#port" x="293.5" y="24"/>
+  <use xlink:href="#port" x="307" y="24"/>
+  <path d="M239 20v4 M321 20v4" stroke="#52656f"/>
+  <g stroke="#5af2bd" stroke-width="1.6">
+    <path d="M252 16h2 M279 16h2 M306 16h2"/>
+  </g>
+  <g fill="#5af2bd" stroke="#101418" stroke-width="1.6">
+    <circle cx="176" cy="51" r="3.4"/>
+    <circle cx="280" cy="51" r="3.4"/>
+    <circle cx="384" cy="51" r="3.4"/>
+  </g>
+  <use xlink:href="#player" x="17" y="77"/>
+  <use xlink:href="#mixer" x="190" y="77"/>
+  <use xlink:href="#player" x="387" y="77"/>
+</svg>

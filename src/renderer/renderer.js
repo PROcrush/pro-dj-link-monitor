@@ -20,6 +20,8 @@ const DEFAULT_WAVEFORM_SETTINGS = Object.freeze({
 });
 
 const state = {
+  view: 'monitor',
+  focus: 0,
   interfaces: [],
   selectedInterface: 'all',
   monitor: null,
@@ -39,11 +41,26 @@ let waveformFrame = 0;
 let renderedDeckMarkupKey = '';
 let arenaDetectTimer = null;
 let startMonitorPromise = null;
+let refreshing = false;
 let reconfigureOutputsPromise = Promise.resolve();
 let lastSuccessfulOutputOptions = null;
 
 const els = {
+  appShell: document.querySelector('#appShell'),
+  passiveButton: document.querySelector('#passiveButton'),
+  refreshInterfaces: document.querySelector('#refreshInterfaces'),
+  healthNavButton: document.querySelector('#healthNavButton'),
+  listening: document.querySelector('#listening'),
+  exportHealth: document.querySelector('#exportHealth'),
+  deviceList: document.querySelector('#deviceList'),
+  eventList: document.querySelector('#eventList'),
+  healthMetrics: document.querySelector('#healthMetrics'),
+  counters: document.querySelector('#counters'),
+  footerStatus: document.querySelector('#footerStatus'),
   interfaceSelect: document.querySelector('#interfaceSelect'),
+  monitorModeSelect: document.querySelector('#monitorModeSelect'),
+  fullModeOption: document.querySelector('#fullModeOption'),
+  linkStatus: document.querySelector('#linkStatus'),
   layoutSelect: document.querySelector('#layoutSelect'),
   waveformModeSelect: document.querySelector('#waveformModeSelect'),
   waveformViewSelect: document.querySelector('#waveformViewSelect'),
@@ -65,7 +82,6 @@ const els = {
   tcnetCaptureStatus: document.querySelector('#tcnetCaptureStatus'),
   tcnetToggle: document.querySelector('#tcnetToggle'),
   tcnetNodeToggle: document.querySelector('#tcnetNodeToggle'),
-  virtualCdjToggle: document.querySelector('#virtualCdjToggle'),
   virtualCdjId: document.querySelector('#virtualCdjId'),
   tcnetUnicastPort: document.querySelector('#tcnetUnicastPort'),
   websocketToggle: document.querySelector('#websocketToggle'),
@@ -107,9 +123,14 @@ async function init() {
   window.localStorage.setItem(ARENA_PIONEER_MODE_STORAGE_KEY, state.arenaPioneerMode);
   syncWaveformControls();
   renderInterfaceSelect();
-  render(await window.prolink.getState());
+  const initial = await window.prolink.getState();
+  if (initial.running && initial.interface?.id) {
+    state.selectedInterface = initial.interface.id;
+    renderInterfaceSelect();
+  }
+  render(initial);
   renderOfficialBridgeStatus();
-  await detectVirtualAudio();
+  void detectVirtualAudio();
 
   window.prolink.onState((nextState) => {
     state.monitor = mergeMonitorState(state.monitor, nextState);
@@ -119,16 +140,38 @@ async function init() {
   els.interfaceSelect.addEventListener('change', () => {
     state.selectedInterface = els.interfaceSelect.value;
     renderInterfaceMeta();
-    renderWebAddress();
+    renderLinkControls();
   });
+  els.monitorModeSelect.addEventListener('change', renderLinkControls);
 
   els.layoutSelect.addEventListener('change', () => {
     state.layout = normalizeDeckLayout(els.layoutSelect.value);
     window.localStorage.setItem(LAYOUT_STORAGE_KEY, state.layout);
-    applyDeckLayout();
+    render(state.monitor);
   });
+  window.addEventListener('resize', () => queueRender(state.monitor));
 
-  els.advancedNavButton.addEventListener('click', toggleAdvancedView);
+  els.advancedNavButton.addEventListener('click', () => setActiveView('advanced'));
+  els.healthNavButton.addEventListener('click', () => setActiveView('health'));
+  els.refreshInterfaces.addEventListener('click', refreshInterfaces);
+  els.passiveButton.addEventListener('click', async () => {
+    if (state.monitor?.running && state.monitor.linkStatus?.mode === 'full') render(await window.prolink.goPassive());
+  });
+  els.exportHealth.addEventListener('click', async () => {
+    els.exportHealth.disabled = true;
+    try {
+      await window.prolink.exportHealth();
+    } catch (error) {
+      window.alert('无法保存诊断文件。' + error.message);
+    } finally {
+      els.exportHealth.disabled = false;
+    }
+  });
+  window.addEventListener('keydown', onDeckKey);
+  els.deckGrid.addEventListener('click', event => {
+    const button = event.target.closest('[data-focus]');
+    if (button) toggleDeckFocus(Number(button.dataset.focus));
+  });
   els.monitorNavButton.addEventListener('click', () => setActiveView('monitor'));
   els.deckGrid.addEventListener('click', handleDeckLtcSourceClick);
 
@@ -190,13 +233,16 @@ async function init() {
   }
 
   els.forceRefreshButton.addEventListener('click', async () => {
+    if (els.forceRefreshButton.disabled || !canRefresh()) return;
+    const monitor = state.monitor;
+    refreshing = true;
     els.forceRefreshButton.disabled = true;
     try {
       const nextState = await window.prolink.forceRefresh();
-      state.monitor = mergeMonitorState(state.monitor, nextState);
-      render(state.monitor);
+      if (state.monitor === monitor) render(mergeMonitorState(monitor, nextState));
     } finally {
-      els.forceRefreshButton.disabled = !state.monitor?.running;
+      refreshing = false;
+      renderLinkControls();
     }
   });
 
@@ -210,7 +256,9 @@ async function init() {
   });
 
   els.stopButton.addEventListener('click', async () => {
+    els.stopButton.disabled = true;
     const nextState = await window.prolink.stop();
+    els.monitorModeSelect.value = 'passive';
     render(nextState);
     if (nextState.lastError) window.alert(nextState.lastError);
   });
@@ -239,6 +287,50 @@ function pickDefaultInterface() {
   return state.interfaces.find((item) => item.mac && !item.name.startsWith('utun')) || state.interfaces[0] || null;
 }
 
+function supportsFullMode(selected) {
+  return Boolean(selected?.id && selected.id !== 'all' && selected.mac && selected.address && selected.address !== '0.0.0.0');
+}
+
+function canRefresh() {
+  const monitor = state.monitor;
+  return monitor?.running && monitor.linkStatus?.mode === 'full' && monitor.linkStatus.ready;
+}
+
+function isPassiveListening() {
+  return state.monitor?.running && state.monitor.linkStatus?.mode === 'passive';
+}
+
+function renderLinkControls() {
+  const monitor = state.monitor;
+  const running = Boolean(monitor?.running);
+  const starting = Boolean(startMonitorPromise);
+  const link = running ? monitor.linkStatus : null;
+  for (const field of ['waveformHeightScale', 'waveformBrightness']) {
+    const output = document.querySelector('#' + field + 'Value');
+    const text = els[field].value + '%';
+    if (output.textContent !== text) output.textContent = text;
+  }
+  const supported = supportsFullMode(getSelectedInterface());
+  els.fullModeOption.disabled = !supported;
+  if (!supported || running) els.monitorModeSelect.value = link?.mode === 'full' ? 'full' : 'passive';
+  const full = els.monitorModeSelect.value === 'full';
+  const hint = full
+    ? '启用虚拟碟机，主动读取曲名、波形和 Cue。请先在非演出环境测试。'
+    : '只接收广播，曲名、波形和时间可能缺失。' + (supported ? '' : '完整监看需选择具体网卡。');
+  const message = link?.message || hint;
+  if (els.linkStatus.textContent !== message) els.linkStatus.textContent = message;
+  els.linkStatus.classList.toggle('attention', link ? !link.ready : full);
+  els.startButton.disabled = running || starting;
+  els.stopButton.disabled = !running;
+  els.stopButton.hidden = !running;
+  els.passiveButton.hidden = !running || !full;
+  els.appShell.classList.toggle('is-running', running);
+  els.refreshInterfaces.disabled = running || starting;
+  els.forceRefreshButton.disabled = refreshing || !canRefresh();
+  els.waveformModeSelect.disabled = starting;
+  setSetupControlsDisabled(running || starting);
+}
+
 async function startMonitor(options = {}) {
   const manual = Boolean(options.manual);
   if (!manual && !state.monitor?.running) {
@@ -249,12 +341,15 @@ async function startMonitor(options = {}) {
   if (startMonitorPromise) return startMonitorPromise;
   startMonitorPromise = startMonitorOnce({manual}).finally(() => {
     startMonitorPromise = null;
+    renderLinkControls();
   });
+  renderLinkControls();
   return startMonitorPromise;
 }
 
 async function startMonitorOnce({manual = false} = {}) {
   const selected = getSelectedInterface();
+  const full = supportsFullMode(selected) && els.monitorModeSelect.value === 'full';
   if (els.ltcDemoToggle?.checked) {
     await detectVirtualAudio();
     const preflight = state.virtualAudio?.preflight || {};
@@ -263,20 +358,23 @@ async function startMonitorOnce({manual = false} = {}) {
     const detectedRoute = Boolean(state.virtualAudio?.ok && state.virtualAudio?.preferred);
     if (!routeReady || (!detectedRoute && !manualRouteAllowed)) {
       const action = preflight.action || `请先安装或选择 ${state.virtualAudio?.recommendation?.label || 'BlackHole 2ch'}。`;
-      window.alert(`LTC Demo 需要兼容 Arena 的虚拟声卡。\n${preflight.headline || ''}\n${action}`.trim());
+      window.alert(`LTC 需要兼容 Arena 的虚拟声卡。\n${preflight.headline || ''}\n${action}`.trim());
       els.ltcDemoToggle.checked = false;
     }
   }
   const outputOptions = readOutputOptions();
   const nextState = await window.prolink.start({
     interfaceId: selected?.id || 'all',
+    monitorMode: full ? 'full' : 'passive',
+    waveformMode: state.waveformSettings.mode,
     manualStart: Boolean(manual),
     interfaceAddress: selected?.address || '0.0.0.0',
     interfaceMac: selected?.mac || '',
+    interfaceNetmask: selected?.netmask || '',
     tcnetEnabled: false,
     tcnetNodeEnabled: Boolean(els.tcnetNodeToggle?.checked),
     tcnetUnicastPort: parseIntInput(els.tcnetUnicastPort, 65024),
-    virtualCdjEnabled: Boolean(selected?.mac && selected?.address && selected?.id !== 'all'),
+    virtualCdjEnabled: full,
     virtualCdjId: parseIntInput(els.virtualCdjId, 7),
     ...outputOptions
   });
@@ -334,15 +432,75 @@ function isManualLtcRouteAllowed() {
 }
 
 function setActiveView(view) {
-  const showAdvanced = view === 'advanced';
-  document.body.classList.toggle('view-advanced', showAdvanced);
-  document.body.classList.toggle('view-monitor', !showAdvanced);
-  els.advancedNavButton.classList.toggle('is-active', showAdvanced);
-  if (!showAdvanced) render(state.monitor);
+  state.view = view;
+  for (const name of ['monitor', 'health', 'advanced']) {
+    const button = els[`${name}NavButton`];
+    document.body.classList.toggle(`view-${name}`, name === view);
+    button.classList.toggle('is-active', name === view);
+    if (name === view) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  render(state.monitor);
 }
 
-function toggleAdvancedView() {
-  setActiveView(document.body.classList.contains('view-advanced') ? 'monitor' : 'advanced');
+function toggleDeckFocus(id) {
+  if (!state.monitor?.running || state.view !== 'monitor' || !els.listening.hidden) return;
+  state.focus = id === state.focus ? 0 : id;
+  render(state.monitor);
+}
+
+function onDeckKey(event) {
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === 'Escape' && state.focus) toggleDeckFocus(0);
+  if (event.target.closest('input, select, textarea, [contenteditable]')) return;
+  if (/^[1-4]$/.test(event.key)) toggleDeckFocus(Number(event.key));
+}
+
+async function refreshInterfaces() {
+  if (state.monitor?.running || startMonitorPromise) return;
+  els.refreshInterfaces.disabled = true;
+  try {
+    const interfaces = await window.prolink.listInterfaces();
+    if (state.monitor?.running || startMonitorPromise) return;
+    state.interfaces = interfaces;
+    if (state.selectedInterface !== 'all' && !getSelectedInterface()) {
+      state.selectedInterface = 'all';
+      els.monitorModeSelect.value = 'passive';
+    }
+    renderInterfaceSelect();
+  } finally {
+    renderLinkControls();
+  }
+}
+
+function renderHealth(monitor) {
+  const h = monitor.linkHealth || {};
+  const devices = h.devices || [];
+  const online = devices.filter(d => d.online).length;
+  const rate = monitor.running ? h.packetsPerSecond || 0 : 0;
+  const status = monitor.running ? monitor.linkStatus?.message || '监听中' : '尚未启动监听';
+  els.footerStatus.textContent = status;
+  els.footerStatus.title = status;
+  els.footerStatus.classList.toggle('attention', Boolean(monitor.running && (!monitor.linkStatus?.ready || h.paused)));
+  els.webAddressText.hidden = !monitor.running;
+  const metrics = [['在线设备', online], ['接收', rate + ' 包/s'], ['读取中', h.active || 0], ['排队', h.queued || 0], ['失败', h.failures || 0]];
+  els.counters.innerHTML = metrics.map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join('');
+  if (state.view !== 'health') return;
+  const rows = [
+    ['累计收包', h.received || 0], ['曲库请求', h.reads || 0], ['读取成功', h.successes || 0],
+    ['读取失败', h.failures || 0], ['上次耗时', h.lastReadMs == null ? '—' : h.lastReadMs + ' ms'],
+    ['曲库状态', !monitor.running ? '未启动' : monitor.linkStatus?.mode !== 'full' ? '被动监听' :
+       h.paused ? '部分暂停' : h.active ? '读取中' : h.queued ? '排队中' : monitor.linkStatus.ready ? '就绪' : '等待连接']
+  ];
+  els.healthMetrics.innerHTML = rows.map(([label, value]) => `<div class="${label === '曲库状态' && h.paused ? 'warn' : ''}"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  els.deviceList.innerHTML = devices.map(d => `<div class="device">
+    <b>${escapeHtml(d.id)}</b><strong>${escapeHtml(d.name)}</strong>
+    <span>${d.ageMs == null ? '—' : d.ageMs < 1000 ? '刚刚' : Math.floor(d.ageMs / 1000) + ' 秒前'}</span>
+    <span class="${d.online ? 'online' : ''}">${d.online ? '在线' : '离线'}</span></div>`).join('') ||
+    `<p class="empty">${monitor.running ? '等待设备广播' : '开始监听后可查看设备'}</p>`;
+  els.eventList.innerHTML = (h.events || []).map(event => `<div class="event ${escapeHtml(event.level)}">
+    <time>${new Date(event.time).toTimeString().slice(0, 8)}</time><span>${escapeHtml(event.message)}</span></div>`).join('') ||
+    '<p class="empty">暂无连接或读取事件</p>';
 }
 
 function renderInterfaceSelect() {
@@ -376,10 +534,7 @@ function render(nextState) {
   els.statusPill.textContent = monitor.running ? '监听中' : '未监听';
   els.statusPill.classList.toggle('running', Boolean(monitor.running));
   els.statusPill.classList.toggle('idle', !monitor.running);
-  els.startButton.disabled = Boolean(monitor.running);
-  els.forceRefreshButton.disabled = !monitor.running;
-  els.stopButton.disabled = !monitor.running;
-  setSetupControlsDisabled(Boolean(monitor.running));
+  renderLinkControls();
   applyDeckLayout();
   renderWebAddress();
   renderArenaStatus();
@@ -388,7 +543,13 @@ function render(nextState) {
   renderVirtualAudioStatus();
   renderLtcDemoStatus();
 
-  const deckCards = buildDeckCards(monitor);
+  renderHealth(monitor);
+  const deckCards = buildDeckCards(monitor.running ? monitor : {decks: []});
+  const waiting = Boolean(monitor.running && deckCards.every(deck => deck.stateClass === 'offline'));
+  if (!monitor.running || waiting) state.focus = 0;
+  els.deckGrid.hidden = waiting || !monitor.running;
+  els.listening.hidden = !waiting;
+  els.deckGrid.classList.toggle('focused', Boolean(state.focus));
   renderMasterWatch(deckCards);
   const markupKey = deckCards.map(deckMarkupKey).join('||');
   if (markupKey !== renderedDeckMarkupKey) {
@@ -397,6 +558,7 @@ function render(nextState) {
   }
   updateDeckLiveFields(deckCards);
   if (waveformFrame) window.cancelAnimationFrame(waveformFrame);
+  if (els.deckGrid.hidden || state.view !== 'monitor') return;
   waveformFrame = window.requestAnimationFrame(() => {
     waveformFrame = 0;
     deckCards.forEach((deck, index) => drawWaveform(document.querySelector(`#waveformCanvas${index}`), deck, state.waveformSettings));
@@ -617,7 +779,7 @@ function renderLtcDemoStatus() {
   if (demo.windowsAudioHelper?.ready) details.push('Windows helper 已就绪');
   if (demo.wavPath) details.push(demo.wavPath);
   if (demo.lastError) details.push(demo.lastError);
-  els.ltcDemoStatus.title = details.join(' | ') || 'LTC Demo 待机';
+  els.ltcDemoStatus.title = details.join(' | ') || 'LTC 待机';
 }
 
 function summarizeLtcDemoError(message = '') {
@@ -660,10 +822,9 @@ async function startOfficialBridge({manual = false} = {}) {
 
 function renderOfficialBridgeStatus(override = {}) {
   if (!els.officialBridgeStatus) return;
-  const label = 'Virtual CDJ 根基';
-  els.officialBridgeStatus.textContent = label;
+  els.officialBridgeStatus.textContent = 'Bridge / TCNet 禁用';
   els.officialBridgeStatus.className = 'bridge-status ready';
-  els.officialBridgeStatus.title = '官方 Bridge / TCNet 输出已禁用，只保留 Virtual CDJ + PRO DJ LINK 被动读取。';
+  els.officialBridgeStatus.title = '完整监看时由 Virtual CDJ 主动读取曲目信息。';
   if (els.officialBridgeButton) {
     els.officialBridgeButton.textContent = 'Bridge 禁用';
     els.officialBridgeButton.disabled = true;
@@ -681,7 +842,8 @@ function getWebAddressHost() {
 }
 
 function mergeMonitorState(previousState, nextState) {
-  if (!previousState || !Array.isArray(previousState.decks) || !Array.isArray(nextState?.decks)) return nextState || {};
+  if (!previousState || !Array.isArray(previousState.decks) || !Array.isArray(nextState?.decks) ||
+    previousState.startedAt !== nextState.startedAt || previousState.running !== nextState.running) return nextState || {};
   const previousById = new Map(previousState.decks.map((deck) => [Number(deck.id), deck]));
   const sameHeavyRevision = nextState.heavyRevision === previousState.heavyRevision;
   return {
@@ -696,10 +858,10 @@ function mergeDeckHeavyData(previousDeck, nextDeck, sameHeavyRevision) {
   if (!sameTrack || !sameHeavyRevision) return nextDeck;
 
   const merged = {...nextDeck};
-  if (!Array.isArray(merged.waveforms) || !merged.waveforms.length) merged.waveforms = previousDeck.waveforms;
-  if (!merged.waveform) merged.waveform = previousDeck.waveform;
-  if (!merged.cues) merged.cues = previousDeck.cues;
-  if (!merged.beatGrid) merged.beatGrid = previousDeck.beatGrid;
+  // A light update omits these fields. Explicit null or [] clears stale data.
+  for (const field of ['waveforms', 'waveform', 'cues', 'beatGrid']) {
+    if (!(field in merged)) merged[field] = previousDeck[field];
+  }
   return merged;
 }
 
@@ -721,6 +883,8 @@ function queueRender(nextState) {
 function deckMarkupKey(deck) {
   return [
     deck.id,
+    state.focus,
+    deck.key,
     deck.trackKey || '',
     deck.title,
     deck.artist,
@@ -756,7 +920,7 @@ function updateDeckLiveFields(deckCards) {
     const elapsed = deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---';
     const remaining = deck.remainingMs !== null ? `-${formatDuration(deck.remainingMs)}` : '--:--.---';
     const total = deck.totalMs !== null ? formatDuration(deck.totalMs) : '--:--.---';
-    const beat = deck.beatInMeasure !== null ? deck.beatInMeasure : '-';
+    const beat = deck.beatInMeasure >= 1 && deck.beatInMeasure <= 4 ? deck.beatInMeasure : '—';
 
     const bpmValue = card.querySelector('.bpm-block strong');
     if (bpmValue && bpmValue.textContent !== bpm) bpmValue.textContent = bpm;
@@ -766,10 +930,14 @@ function updateDeckLiveFields(deckCards) {
     if (timeValues[1] && timeValues[1].textContent !== remaining) timeValues[1].textContent = remaining;
     if (timeValues[2] && timeValues[2].textContent !== total) timeValues[2].textContent = total;
 
+    card.querySelectorAll('.beats i').forEach((tick, i) => tick.classList.toggle('current', i + 1 === beat));
+    const pitch = card.querySelector('.pitch');
+    pitch.textContent = deck.pitch == null ? '—' : (deck.pitch > 0 ? '+' : '') + deck.pitch.toFixed(2) + '%';
+    const bar = card.querySelector('.progress');
+    bar.style.transform = 'scaleX(' + clampRatio(deck.progress || 0) + ')';
+
     const miniStats = card.querySelectorAll('.mini-stats span');
-    const cueLabel = deck.cueList ? `Cue ${deck.cueList.hotCueCount || 0} Loop ${deck.cueList.loopCount || 0}` : '等待Cue';
-    const beatGridLabel = deck.beatGrid ? `网格 ${deck.beatGrid.beatCount || 0}拍` : '等待网格';
-    const waveformLabel = deck.waveform ? `${waveformStyleLabel(deck.waveform)}${deck.waveform.kind === 'big' ? '大波形' : '小波形'} ${waveformPointLabel(deck.waveform)}` : dbRequestLabel(deck.dbRequest);
+    const {cueLabel, beatGridLabel, waveformLabel} = deckDataLabels(deck);
     const labels = [`拍位 ${beat}`, cueLabel, beatGridLabel, waveformLabel];
     labels.forEach((label, labelIndex) => {
       if (miniStats[labelIndex] && miniStats[labelIndex].textContent !== label) miniStats[labelIndex].textContent = label;
@@ -877,9 +1045,11 @@ function normalizeVjDeck(deck) {
   return {
     id: deck.id,
     trackKey: deck.trackKey || null,
+    key: deck.key || '',
+    progress: deck.progress,
     deviceName: deck.name || `Deck ${deck.id}`,
-    title: deck.title || (deck.connected ? `${deck.name || 'CDJ'} 已连接` : '等待曲名数据'),
-    artist: deck.artist || (deck.connected ? '等待曲库数据' : '等待艺人数据'),
+    title: deck.title || (deck.connected ? '暂无曲名' : '等待设备广播'),
+    artist: deck.artist || (isPassiveListening() ? '未请求曲库数据' : deck.connected ? '等待曲库数据' : '—'),
     bpm: firstNumber(deck.bpm),
     pitch: firstNumber(deck.pitchPercent),
     statusName: deck.stateLabel || statusNameZh(deck.state),
@@ -893,7 +1063,7 @@ function normalizeVjDeck(deck) {
     cueList: deck.cues || null,
     beatGrid: deck.beatGrid || null,
     artwork: null,
-    dbRequest: deck.db || null,
+    dbRequest: deck.trackKey ? deck.db || null : null,
     isMaster: Boolean(deck.master),
     isOnAir: Boolean(deck.onAir),
     isSync: Boolean(deck.sync),
@@ -947,88 +1117,68 @@ function dbRequestLabel(request) {
   return '等待波形数据';
 }
 
-function renderDeckCard(deck, index) {
-  const bpm = deck.bpm !== null ? Number(deck.bpm).toFixed(2) : '--.--';
-  const bpmLabel = deck.bpm !== null ? '实时BPM' : '等待BPM';
-  const elapsed = deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---';
-  const remaining = deck.remainingMs !== null ? `-${formatDuration(deck.remainingMs)}` : '--:--.---';
-  const total = deck.totalMs !== null ? formatDuration(deck.totalMs) : '--:--.---';
-  const beat = deck.beatInMeasure !== null ? deck.beatInMeasure : '-';
-  const waveformLabel = deck.waveform ? `${waveformStyleLabel(deck.waveform)}${deck.waveform.kind === 'big' ? '大波形' : '小波形'} ${waveformPointLabel(deck.waveform)}` : dbRequestLabel(deck.dbRequest);
-  const cueLabel = deck.cueList ? `Cue ${deck.cueList.hotCueCount || 0} Loop ${deck.cueList.loopCount || 0}` : '等待Cue';
-  const beatGridLabel = deck.beatGrid ? `网格 ${deck.beatGrid.beatCount || 0}拍` : '等待网格';
-  const artworkHtml = deck.artwork?.dataUrl ? `<img class="artwork-thumb" src="${escapeHtml(deck.artwork.dataUrl)}" alt="" />` : '<div class="artwork-thumb empty"></div>';
-  const liveBadgeHtml = deck.stateClass === 'playing' ? '<b class="live-chip">LIVE</b>' : '';
-  const masterBadgeHtml = deck.isMaster ? '<b class="master-chip">MASTER</b>' : '';
-  const ltcSourceMode = readLtcSourceMode();
-  const deckLtcSource = `deck-${deck.id}`;
-  const ltcActive = ltcSourceMode === deckLtcSource;
-  const ltcCandidate = ltcSourceMode === 'auto' && deck.stateClass === 'playing' && (deck.isMaster || deck.isOnAir);
-  const ltcClass = [
-    'deck-ltc-button',
-    ltcActive ? 'active' : '',
-    ltcCandidate ? 'candidate' : ''
-  ].filter(Boolean).join(' ');
-  const ltcDisabled = deck.stateClass === 'offline' && !ltcActive ? ' disabled' : '';
-  const ltcTitle = ltcActive
-    ? '当前 Output M / LTC 固定到这个 Deck，点击恢复自动'
-    : `把 Output M / LTC 固定到 Deck ${deck.id}`;
+function deckDataLabels(deck) {
+  const passive = isPassiveListening();
+  return {
+    cueLabel: deck.cueList ? `Cue ${deck.cueList.cueCount || 0} Loop ${deck.cueList.loopCount || 0}` : passive ? 'Cue —' : '等待Cue',
+    beatGridLabel: deck.beatGrid ? `网格 ${deck.beatGrid.beatCount || 0}拍` : passive ? '网格 —' : '等待网格',
+    waveformLabel: deck.waveform
+      ? `${waveformStyleLabel(deck.waveform)}${deck.waveform.kind === 'big' ? '大波形' : '小波形'} ${waveformPointLabel(deck.waveform)}`
+      : passive ? '波形 —' : dbRequestLabel(deck.dbRequest)
+  };
+}
 
+function renderDeckCard(deck, index) {
+  const id = Number(deck.id);
+  const focused = state.focus === id;
+  const offline = deck.stateClass === 'offline';
+  const mode = readLtcSourceMode();
+  const pinned = mode === `deck-${id}`;
+  const auto = mode === 'auto' && deck.stateClass === 'playing' && (deck.isMaster || deck.isOnAir);
+  const focusLabel = focused ? '还原布局 (Esc)' : `聚焦 Deck ${id} (${id})`;
   return `
-    <article class="deck-card state-${escapeHtml(deck.stateClass)} ${deck.isMaster ? 'master' : ''}">
+    <article data-deck="${id}" class="deck-card state-${deck.stateClass} ${deck.isMaster ? 'master' : ''}" ${state.focus && !focused ? 'hidden' : ''}>
       <div class="deck-topline">
         <div class="deck-identity">
-          <span>DECK ${escapeHtml(deck.id)}</span>
-          ${liveBadgeHtml}
+          <b>${String(id).padStart(2, '0')}</b>
+          <strong>${escapeHtml(deck.deviceName)}</strong>
+          <span title="${escapeHtml(deck.statusName)}">${escapeHtml(deck.stateBadge)}</span>
         </div>
         <div class="deck-alerts">
-          ${masterBadgeHtml}
-          <button class="${escapeHtml(ltcClass)}" type="button" data-ltc-source="${escapeHtml(deckLtcSource)}" title="${escapeHtml(ltcTitle)}"${ltcDisabled}>${ltcActive ? 'M LTC' : 'LTC'}</button>
-          <strong title="${escapeHtml(deck.statusName)}">${escapeHtml(deck.stateBadge)}</strong>
+          ${deck.isMaster ? '<b class="master-chip">MASTER</b>' : ''}
+          <button class="deck-ltc-button ${pinned ? 'active' : auto ? 'candidate' : ''}" data-ltc-source="deck-${id}"
+            title="${pinned ? '恢复 Output M 自动选择' : '将 Output M 固定到这台碟机'}" ${offline && !pinned ? 'disabled' : ''}>${pinned ? 'M LTC' : 'LTC'}</button>
+          <button class="focus-button" data-focus="${id}" aria-label="${focusLabel}" title="${focusLabel}">
+            <svg viewBox="0 0 24 24"><path d="${focused ? 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5' : 'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5'}"/></svg>
+          </button>
         </div>
       </div>
-
       <div class="track-block">
-        ${artworkHtml}
         <div class="track-copy">
-          <h2>${escapeHtml(deck.title)}</h2>
-          <p>${escapeHtml(deck.artist)}</p>
+          <h2 title="${escapeHtml(deck.title)}">${escapeHtml(deck.title)}</h2>
+          <p title="${escapeHtml(deck.artist)}">${escapeHtml(deck.artist)}</p>
         </div>
-        <div class="bpm-block">
-          <span>${escapeHtml(bpmLabel)}</span>
-          <strong>${escapeHtml(bpm)}</strong>
-        </div>
-        <div class="time-grid">
-          <div>
-            <span>正计时</span>
-            <strong>${escapeHtml(elapsed)}</strong>
-          </div>
-          <div>
-            <span>倒计时</span>
-            <strong>${escapeHtml(remaining)}</strong>
-          </div>
-          <div>
-            <span>总时长</span>
-            <strong>${escapeHtml(total)}</strong>
-          </div>
-        </div>
+        <div class="bpm-block"><span>BPM</span><strong></strong></div>
       </div>
-
-      <canvas id="waveformCanvas${index}" class="waveform-canvas" width="960" height="180"></canvas>
-
+      <div class="time-grid">
+        <div><span>已播放</span><strong></strong></div>
+        <div class="remaining"><span>剩余时间</span><strong></strong></div>
+        <div><span>总时长</span><strong></strong></div>
+      </div>
+      <div class="wave-wrap">
+        <canvas id="waveformCanvas${index}" class="waveform-canvas" aria-label="Deck ${id} 波形"></canvas>
+        <div class="progress"></div>
+      </div>
       <div class="deck-footer">
         <div class="flag-row">
-          <span class="${deck.isOnAir ? 'flag active' : 'flag'}">播出</span>
-          <span class="${deck.isSync ? 'flag active' : 'flag'}">同步</span>
-          <span class="${deck.isMaster ? 'flag master' : 'flag'}">主控</span>
+          <div class="beats"><i></i><i></i><i></i><i></i></div>
+          <b class="${deck.isOnAir ? 'active' : ''}">AIR</b>
+          <b class="${deck.isSync ? 'active' : ''}">SYNC</b>
+          <span class="pitch"></span>
+          <span>${escapeHtml(deck.key || '—')}</span>
         </div>
-        <div class="mini-stats">
-          <span>拍位 ${escapeHtml(beat)}</span>
-            <span>${escapeHtml(cueLabel)}</span>
-            <span>${escapeHtml(beatGridLabel)}</span>
-            <span>${escapeHtml(waveformLabel)}</span>
-          </div>
-        </div>
+        <div class="mini-stats"><span></span><span></span><span></span><span></span></div>
+      </div>
     </article>
   `;
 }
@@ -1070,18 +1220,26 @@ function waveformScore(waveform, mode) {
 }
 
 function drawWaveform(canvas, deck, settings = DEFAULT_WAVEFORM_SETTINGS) {
-  if (!canvas) return;
+  if (!canvas || !canvas.clientWidth) return;
   const waveform = deck?.waveform || null;
   const waveformSettings = normalizeWaveformSettings(settings);
   const {context, width, height} = prepareWaveformCanvas(canvas);
   context.clearRect(0, 0, width, height);
-  context.fillStyle = '#101514';
+  context.fillStyle = '#0d1014';
   context.fillRect(0, 0, width, height);
 
   if (!waveform || !Array.isArray(waveform.points) || !waveform.points.length) {
-    context.fillStyle = 'rgba(170,184,180,0.72)';
-    context.font = '18px system-ui, sans-serif';
-    context.fillText('等待波形数据', 18, 34);
+    context.save();
+    context.fillStyle = '#273039';
+    for (let x = 0; x < width; x += 16) context.fillRect(x, Math.floor(height / 2), 7, 1);
+    const label = deck.stateClass === 'offline' ? '未连接' : isPassiveListening() ? '被动监听 · 未读取波形' : '等待波形数据';
+    context.font = '12px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.fillStyle = '#0d1014';
+    context.fillRect(width / 2 - 84, 0, 168, height);
+    context.fillStyle = '#89949e';
+    context.fillText(label, width / 2, height / 2 + 4);
+    context.restore();
     return;
   }
 
@@ -1342,6 +1500,7 @@ function waveformImageCacheKey(waveform, settings) {
     waveform.layerId || '',
     waveform.trackId || '',
     waveform.dbKey || '',
+    waveform.lastSeen || '',
     waveform.kind || '',
     waveform.style || '',
     waveform.pointCount || waveform.points?.length || 0,
@@ -1543,7 +1702,8 @@ function syncWaveformControls() {
   els.waveformBrightness.value = String(Math.round(settings.brightness * 100));
 }
 
-function updateWaveformSettingsFromControls() {
+async function updateWaveformSettingsFromControls() {
+  const previousMode = state.waveformSettings.mode;
   state.waveformSettings = normalizeWaveformSettings({
     mode: els.waveformModeSelect.value,
     viewMode: els.waveformViewSelect.value,
@@ -1551,7 +1711,19 @@ function updateWaveformSettingsFromControls() {
     brightness: Number(els.waveformBrightness.value) / 100
   });
   window.localStorage.setItem(WAVEFORM_SETTINGS_STORAGE_KEY, JSON.stringify(state.waveformSettings));
-  render(state.monitor);
+  const monitor = state.monitor;
+  const mode = state.waveformSettings.mode;
+  render(monitor);
+  if (previousMode === mode || !monitor?.running || monitor.linkStatus?.mode !== 'full') return;
+  try {
+    const nextState = await window.prolink.setWaveformMode(mode);
+    // A pushed update, a newer choice or a stopped session takes precedence.
+    if (state.monitor === monitor && state.waveformSettings.mode === mode) render(mergeMonitorState(monitor, nextState));
+  } catch (error) {
+    if (state.monitor?.running && state.monitor.startedAt === monitor.startedAt && state.waveformSettings.mode === mode) {
+      window.alert(`无法切换波形：${error.message}`);
+    }
+  }
 }
 
 function getArenaPioneerMode() {
@@ -1670,9 +1842,9 @@ function clampNumber(value, min, max, fallback) {
 function setSetupControlsDisabled(disabled) {
   const controls = [
     els.interfaceSelect,
+    els.monitorModeSelect,
     els.tcnetToggle,
     els.tcnetNodeToggle,
-    els.virtualCdjToggle,
     els.virtualCdjId,
     els.tcnetUnicastPort
   ];

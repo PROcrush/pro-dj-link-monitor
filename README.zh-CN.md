@@ -11,87 +11,84 @@
 > Corporation/Pioneer DJ、TC Supply 或 Resolume B.V. 无隶属、认可、赞助、
 > 授权或认证关系。
 
-本项目以源代码为主。可以从
-[v1.4.4 预发布版](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4)
-下载未签名安装包；目前尚未发布经过签名和公证的二进制文件。
+## 2.0.0-rc.1 · 预发布版
 
-## 下载
+**首次连接设备请使用默认的「被动监听」。** 打开应用后需要手动点「开始监听」。
+被动监听只接收已有的 PRO DJ LINK 数据，不声明虚拟播放器，也不访问碟机曲库。
 
-| 平台 | 安装包 | 架构 |
+针对用户反馈的碟机卡死现象，本版调整了设备发现与曲库读取方式。故障原因尚未确认，
+仍需在受影响的机型和固件上验证。请先在非演出环境用实际设备测试完整监看。
+
+### [下载 2.0 RC1](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v2.0.0-rc.1)
+
+| 平台 | 安装包 |
+| --- | --- |
+| macOS · Apple Silicon（arm64） | [DMG](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.dmg) · [ZIP](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.zip) |
+| Windows · x64 | [安装版](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-setup.exe) · [便携版](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-portable.exe) |
+
+打开前请核对 [SHA-256 校验值](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/SHA256SUMS.txt)。Mac 应用采用本地临时签名，未经 Developer ID 签名或公证。
+Windows 安装包未签名。Gatekeeper 或 SmartScreen 可能显示警告。
+
+测试前请在「关于」中核对版本。旧版 v1.4.4 不包含本次保护措施。
+
+## 连接设备与快速开始
+
+1. 将电脑、播放器和混音台接入同一个可信的有线局域网交换机。从源码启动时，在项目目录
+   依次执行 `npm ci` 和 `npm start`。macOS 需允许本地网络访问，Windows 防火墙授权
+   仅限可信专用网络。
+2. 新接入网卡后，可在停止状态点击**刷新网卡**。选中连接 DJ 设备的有线 IPv4 网卡，
+   保持**被动监听**，点**开始监听**。
+3. 在**设备诊断**中查看设备编号、距上次广播的时间和每秒收包数。设备在线时，
+   若碟机没有向电脑发送曲目或时间信息，界面中的对应数据仍会缺失。
+4. 在**实时监看**中按 **1–4** 聚焦对应 Deck，按 **Esc** 返回四台视图。
+   四个 Deck 面板按数据可用性显示 BPM、播放状态、MASTER、ON AIR、时间、
+   艺人、调性、波形、Beat Grid 和 Cue。
+5. 如需曲名和波形，在非演出环境先停止监听，选择具体的有线网卡和**完整监看**，
+   再点**开始监听**。等待虚拟播放器就绪后，可用**刷新曲库**重新读取曲目信息。
+   选择全部网卡时只能被动监听。
+6. 在**输出设置**中配置 Web Console、OSC、Resolume Arena 和 LTC 路由。
+   WebSocket 和 Web Console 默认仅供本机访问。仅在可信设备需要查看时开放局域网访问。
+
+**若碟机变慢或失去响应**，点击**切回被动**，停止虚拟播放器广播并取消曲库读取。
+如需同时关闭监听和输出，点**停止监听**。记录异常发生在打开应用、点击开始还是切歌后，
+避免反复刷新，也不要在演出中尝试复现。
+
+## 两种模式的网络行为
+
+| 模式 | PRO DJ LINK 通信 | 可获得的数据 |
 | --- | --- | --- |
-| macOS | DMG 或 ZIP | Apple Silicon（`arm64`） |
-| Windows | NSIS 安装版或便携版 EXE | x64 |
+| 被动监听 | 只接收现有数据，不启用 Virtual CDJ，不发起 DBServer 请求 | 设备广播、节拍和可见的状态或位置。曲名、Cue、波形和精确时间可能缺失 |
+| 完整监看 | 在所选子网声明虚拟播放器，通过 TCP 访问符合条件的曲库来源 | 兼容设备可提供曲名、波形、Beat Grid 和 Cue |
 
-v1.4.4 是**未签名预发布版**。macOS Gatekeeper 或 Windows SmartScreen
-可能提示“未知开发者/发布者”。打开前请使用 Release 中的 `SHA256SUMS.txt`
-核对文件。当前版本不包含 Intel Mac 和 Windows ARM64 安装包。
+两种模式都不会向 CDJ 发送加载曲目、播放、暂停、Master 或 Sync 控制命令。
+被动监听的限制只针对 PRO DJ LINK，Web、WebSocket、OSC、Arena 和 LTC 输出独立配置。
+时间来源缺失或过期时，界面保留不可用状态，不会用 `00:00:00:00` 代替。
 
-> **兼容性提示：**CDJ-3000X、CDJ-1500X 目前均未进行实机测试，是否兼容尚不明确。
-> 运行监听器时，CDJ-3000 以下机型严格限制最多连接 3 台实体 CDJ；CDJ-3000 以及更新一代
-> 机型最多可以连接 5 台实体 CDJ。
+### 完整监看的保护措施
 
-## 主要功能
+- 发现设备后先观察编号 3 秒，再申请空闲编号。启动时分步发送，每步只向所选子网
+  广播一次。虚拟播放器就绪后才读取曲库。
+- 若编号冲突、无空闲编号、实体播放器超限、全部设备失联或发送广播失败，自动退回
+  被动监听。播放器或曲库来源进入紧急模式、数据过期时，暂停相关读取。
+- 多个 Deck 共用同一来源的同一曲目时合并读取。同一来源的不同曲目逐个查询，
+  两次读取至少间隔 500 毫秒。曲名、首个可用波形、Beat Grid 和 Cue 共用一次
+  DBServer 会话。自动模式优先取详细波形，切换样式时优先复用缓存，按需补读。
+- 同一来源连续失败时，先后等待 10 秒、20 秒再重试。第三次失败后暂停该来源，
+  请先检查设备，至少等待 30 秒后再手动刷新。停止监听、切歌或退回被动模式时，
+  取消不再需要的读取。
 
-- 监听所选本地网络上的 PRO DJ LINK 设备广播、节拍/状态包和 DBServer 元数据。
-- 最多显示四个 Deck；数据可用时可显示曲名、艺人、BPM、播放状态、时间、封面、
-  波形、Beat Grid 和 Cue。
-- 通过本机 WebSocket 发布统一 Deck 状态，并可选择输出 OSC。
-- 用户明确开启后，可提供可信局域网 Web 监看页面。
-- 支持面向 Resolume 的 BPM/Downbeat 输出，以及实验性的 TCNet 捕获与研究工作流。
-- 生成连续 LTC 音频。Windows 使用原生 WASAPI 辅助程序输出到 VB-CABLE 等端点；
-  macOS 可使用已安装的虚拟声卡。
+## 运行要求与机型兼容性
 
-当时间来源缺失或过期时，时间信息会保持不可用，不会伪造 `00:00:00:00`。
-
-## 安全边界
-
-监听器**不会**向 CDJ 发送加载曲目、播放、暂停、Master、Sync 或轨道控制命令。
-
-应用并非完全不发送网络数据：
-
-- Virtual CDJ 兼容探测会在本地网络声明一个逻辑身份，使兼容播放器能够返回元数据和波形。
-- OSC、Arena、TCNet 和 LTC 输出只有在用户启用后才会发送。
-- 原始 TCNet 捕获会记录监听到的数据包，用于诊断。
-
-请在隔离且可信的 DJ/Show Control 网络中使用，并在正式演出之外先测试所有改动。
-
-## 快速开始
-
-1. 把电脑、CDJ/DJM 连接到同一个有线局域网交换机。
-2. 安装依赖并启动：
-
-   ```sh
-   npm ci
-   npm start
-   ```
-
-3. 在应用中选择连接 DJ 设备的有线 IPv4 网卡，然后开始监看。
-4. macOS 首次运行时允许“本地网络”访问；Windows 弹出防火墙提示时只允许可信专用网络。
-5. Web/WS 默认仅本机可访问。只有可信手机或另一台电脑需要监看时，才在高级设置中开启
-   “可信 LAN”。
-
-看到 Deck 连接状态、BPM 和实时播放信息表示基础监听成功。曲名、波形和 Cue 还需要
-兼容播放器、正确的 Virtual CDJ 网卡以及可访问的 DBServer 数据。
-
-## 运行要求
-
-- 源码开发需要 Node.js 22.12 或更高版本。
-- 支持 macOS 和 Windows；目前不支持 Linux。
-- 电脑需通过有线 IPv4 网卡与 DJ 设备处于同一可信局域网。
-- Resolume Arena、BlackHole、VB-CABLE 均由各自厂商单独提供和授权，本项目不捆绑。
-
-## 设备兼容性与 CDJ 数量建议
-
-- **CDJ-3000X：**尚未测试，兼容性未知。
-- **CDJ-1500X：**尚未测试，兼容性未知。
-- **CDJ-3000 以下机型：**与监听器同时使用时，严格限制最多 3 台实体 CDJ。
-- **CDJ-3000 及更新一代机型：**与监听器同时使用时，最多 5 台实体 CDJ。
-- 播放器固件、Mixer/网络拓扑以及设备编号分配都可能影响兼容性。正式演出前必须用
-  实际设备组合进行离线测试。
-
-监听器的 Virtual CDJ 兼容层会声明一个逻辑播放器身份，使兼容设备返回元数据和波形。
-上述数量限制已经考虑了这个虚拟身份。CDJ-3000 及更新一代机型可连接 5 台的容量说明，
-并不代表已经确认 CDJ-3000X 或 CDJ-1500X 等未测试机型可以兼容。
+- 使用 macOS 或 Windows 及有线 IPv4 网卡。源码开发需要 Node.js 22.12 或以上版本。
+  暂不支持 Linux。
+- 完整监看时，只要网络中有需要 1–4 号的播放器（包括较早的 CDJ 机型），最多允许
+  **3 台实体播放器**，还需为虚拟播放器留出编号。识别到的播放器均为 CDJ-3000、
+  CDJ-3000X 或 XDJ-AZ 时，上限为 **5 台**。桌面面板显示 1–4 号 Deck。
+- **CDJ-3000X 和 CDJ-1500X 尚未实机验证，兼容性未知。** 数量限制只反映程序的
+  处理规则。请用实际的机型、固件、编号、USB 共享方式、混音台和交换机组合验证。
+- Resolume Arena、BlackHole 和 VB-CABLE 由各自厂商单独提供和授权。
+  连续 LTC 音频可通过 Windows WASAPI 辅助程序输出到 VB-CABLE 等端点，
+  macOS 可使用已安装的虚拟声卡。协议模块保留实验性 TCNet 捕获功能。
 
 ## 从源码开发
 
@@ -101,19 +98,19 @@ npm test
 npm start
 ```
 
-测试套件使用 Fixture，不要求连接实体 DJ 硬件。原生音频端点路由和真实 LTC 锁定仍需在
-目标平台与硬件上进行冒烟测试。
+自动测试覆盖协议和读取队列。正式演出前，请在目标设备上确认播放稳定性、音频路由及 LTC 锁定。
 
 ## 网络接口
 
 | 接口 | 默认状态 | 绑定/目标 | 说明 |
 | --- | --- | --- | --- |
-| PRO DJ LINK UDP | 监听器运行时监听 | 所选本地网卡 | 端口 50000、50001、50002、50004 |
-| TCNet UDP 捕获 | 监听器运行时监听 | 本地网卡 | 端口 60000、60001、60002、65023、65024 |
+| PRO DJ LINK UDP | 运行时接收 | 绑定全部 IPv4 地址，指定网卡后按子网过滤 | 端口 50000、50001、50002、50004。仅完整监看向 50000 端口广播 |
+| DBServer TCP | 仅完整监看 | 使用所选网卡的源 IP | 先查询 12523 端口，再连接设备返回的服务端口 |
+| TCNet UDP 捕获 | 桌面配置默认关闭 | 本地网卡 | 实验端口 60000、60001、60002、65023、65024 |
 | WebSocket | 开启 | `127.0.0.1:7071` | 本机 JSON 状态输出 |
 | Web Console | 开启 | `127.0.0.1:7072` | 只有明确开启可信 LAN 后才绑定局域网 |
 | OSC | 关闭 | `127.0.0.1:9000` | 用户可修改目标地址 |
-| Arena Web API | 关闭 | `127.0.0.1:8080` | BPM/Downbeat 回退；默认不持续拖动 Clip |
+| Arena Web API | 关闭 | `127.0.0.1:8080` | BPM/Downbeat 回退，默认不持续拖动 Clip |
 | Audio LTC | 关闭 | 所选音频端点 | 必须显式配置虚拟/物理路由 |
 
 可信 LAN Web Console 不提供账号认证或 TLS。禁止把 7071/7072 端口映射到公网，也不要在
@@ -122,10 +119,9 @@ npm start
 ## 时间与输出
 
 Deck 时间只计算一次，并由桌面 UI、LAN Viewer、OSC、Arena 和 LTC 共享。系统优先使用
-新鲜的绝对位置包，并可使用 Beat Grid 时间作为回退。Deck 暂停时会保持最后一个有效锚点，
-而不是继续漂移。
+最近收到的有效绝对位置包，必要时回退到 Beat Grid。Deck 暂停时保持最后一个有效时间位置。
 
-常用 OSC 字段包括：
+### 常用 OSC 字段
 
 - `/vj/deck/{deck}/timingValid`
 - `/vj/deck/{deck}/timecode`
@@ -140,13 +136,13 @@ Deck 时间只计算一次，并由桌面 UI、LAN Viewer、OSC、Arena 和 LTC 
 
 ## 构建应用
 
-macOS Apple Silicon：
+### macOS Apple Silicon
 
 ```sh
 npm run package:mac
 ```
 
-macOS Intel：
+### macOS Intel
 
 ```sh
 npm run package:mac:x64
@@ -155,8 +151,10 @@ npm run package:mac:x64
 公开分发 macOS 应用需要 Developer ID 签名和公证。macOS LTC 辅助程序通过
 `/usr/bin/swift` 编译，因此该开发路径需要 Xcode Command Line Tools。
 
-Windows x64 构建需在原生 Windows 10/11 环境安装 Visual Studio 2022 Build Tools
-（Desktop development with C++）和 CMake：
+### Windows x64
+
+请在原生 Windows 10/11 环境安装 Visual Studio 2022 Build Tools
+（Desktop development with C++）和 CMake。
 
 ```bat
 npm run package:win
@@ -186,11 +184,17 @@ docs/                           可公开的架构/研究文档
 
 ## 捕获与诊断隐私
 
-TCNet 和 PRO DJ LINK 捕获可能包含精确时间、私网 IP、设备型号和曲目元数据。不要把真实
-现场捕获直接附到公开 Issue。请创建小型合成 Fixture，或彻底清理所有可识别字段。
+可在**设备诊断**中点击**导出诊断**，保存脱敏 JSON。报告包含应用版本、导出时间、当前监看模式、
+设备编号与机型、距上次广播的时间、收包和读取次数、排队情况、最近一次读取耗时及事件。
+报告不包含 IP、MAC、曲名、本地路径或原始异常。
 
-自动波形失败日志写入磁盘前会做隐私缩减；用户主动导出的诊断可能包含更多细节，分享前
-必须人工检查。
+直接以被动监听开始时，曲库读取次数应保持为零。从完整监看切回被动监听时，会取消
+待处理的读取并保留此前的统计。取消的请求只计入发起次数，暂停或等待重试的曲目仍可能
+在队列内。重新开始监看会重置统计，请先导出。
+
+分享前请核对报告。反馈问题时请补充操作系统、播放器型号与固件、编号、USB 来源、
+监看模式，并区分只有屏幕卡住还是声音也中断。原始 TCNet 或 PRO DJ LINK 抓包、
+波形日志及完整状态导出可能包含网络或曲目信息，请勿直接附到公开 Issue。
 
 ## 参与贡献
 

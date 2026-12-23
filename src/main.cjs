@@ -43,7 +43,7 @@ function createWindow() {
     height: 820,
     minWidth: 980,
     minHeight: 680,
-    backgroundColor: '#111313',
+    backgroundColor: '#0d1014',
     title: `PRO DJ LINK Monitor — ${APP_CREATOR}`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -145,10 +145,17 @@ ipcMain.handle('officialBridge:detect', () => disabledOfficialBridgeState());
 ipcMain.handle('officialBridge:start', () => disabledOfficialBridgeState());
 
 ipcMain.handle('monitor:start', async (_event, options = {}) => {
-    if (!monitor.running && options.manualStart !== true) {
+    if (monitor.running || options.manualStart !== true) {
       return monitor.getVjState();
     }
     try {
+      if (options.interfaceId && options.interfaceId !== 'all') {
+        const selected = listInterfaces().find(item => item.id === options.interfaceId);
+        if (!selected || selected.address !== options.interfaceAddress || selected.mac !== options.interfaceMac) {
+          throw new Error('网卡已发生变化。请刷新网卡列表后重试。');
+        }
+        options.interfaceNetmask = selected.netmask;
+      }
       await monitor.start(options);
     } catch (error) {
       return {...monitor.getVjState(), lastError: error.message};
@@ -174,6 +181,24 @@ ipcMain.handle('monitor:start', async (_event, options = {}) => {
   });
 
   ipcMain.handle('monitor:getState', () => monitor.getVjState());
+
+  ipcMain.handle('monitor:goPassive', () => monitor.goPassive());
+
+  ipcMain.handle('monitor:exportHealth', async () => {
+    const report = {
+      appVersion: app.getVersion(), createdAt: new Date().toISOString(),
+      running: monitor.running, mode: monitor.getLinkStatus().mode, ...monitor.linkHealth.snapshot(monitor)
+    };
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '导出设备诊断', defaultPath: `link-health-${Date.now()}.json`,
+      filters: [{name: 'JSON', extensions: ['json']}]
+    });
+    if (result.canceled || !result.filePath) return false;
+    await fs.writeFile(result.filePath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+    return true;
+  });
+
+  ipcMain.handle('monitor:setWaveformMode', (_event, mode) => monitor.setWaveformMode(mode));
 
   ipcMain.handle('monitor:forceRefresh', () => {
     monitor.forceRefresh();

@@ -1,0 +1,1292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#090b0e">
+  <title>PRO DJ LINK 局域网监控</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b0e;
+      --panel: #12161b;
+      --raised: #1b2027;
+      --line: #2b323c;
+      --text: #f2f6fa;
+      --muted: #9daab8;
+      --mint: #5af2bd;
+      --blue: #72baff;
+      --amber: #ffbd62;
+      --mono: "SFMono-Regular", Menlo, Consolas, ui-monospace, "Liberation Mono", monospace;
+      --gap: clamp(8px, 1vw, 16px);
+      --padding: clamp(10px, 1.3vw, 22px);
+      font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-text-size-adjust: 100%;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body, h1, h2, p { margin: 0; }
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      min-height: 100svh;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      background: var(--bg);
+      color: var(--text);
+    }
+    button, input, select { font: inherit; accent-color: var(--mint); }
+    button, select {
+      min-height: 36px;
+      padding: 0 12px;
+      background: var(--raised);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+    button[aria-expanded=true] { border-color: var(--mint); color: var(--mint); }
+    button:disabled { color: #8b98a8; background: transparent; cursor: default; }
+    button:not(:disabled):active { transform: translateY(1px); }
+    button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+    #refreshButton:enabled { color: var(--bg); background: var(--mint); border-color: var(--mint); }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar, .brand, .actions, .system, .deck-top, .track, .readouts, .track-time, .foot, .flags {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .topbar { padding: 12px var(--padding); gap: clamp(12px, 2vw, 32px); }
+    .brand { flex-shrink: 0; color: var(--mint); }
+    .brand svg { width: 34px; height: 34px; }
+    h1 { color: var(--text); font: 800 17px/1.2 system-ui, sans-serif; letter-spacing: .045em; }
+    .brand small { display: block; color: var(--muted); margin-top: 2px; font-size: 11px; letter-spacing: .1em; }
+    #masterWatch {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-left: 2vw;
+      border-left: 1px solid var(--line);
+      font: 600 14px var(--mono);
+      color: var(--muted);
+    }
+    #masterWatch.has-master { color: var(--mint); }
+    #masterWatch strong, #masterWatch b { flex-shrink: 0; }
+    #masterWatch b { color: var(--text); }
+    #masterWatch span, .ellipsis { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    #masterWatch span { color: var(--muted); font: 500 13px system-ui, sans-serif; }
+    .system {
+      color: var(--muted);
+      font-size: 12px;
+      border-top: 1px solid var(--line);
+      padding: 7px var(--padding);
+      gap: 14px;
+    }
+    .system > * { flex: none; white-space: nowrap; }
+    #linkMessage { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+    #status, .status { display: inline-flex; gap: 7px; align-items: center; }
+    #status::before, .status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    #status, .attention, #notice { color: var(--amber); }
+    #status.online { color: var(--mint); }
+    #mode { padding-left: 14px; border-left: 1px solid var(--line); color: var(--text); }
+    #settings {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 18px;
+      padding: 12px var(--padding);
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #settings label { display: flex; align-items: center; gap: 8px; }
+    #settings select { padding: 0 7px; }
+    #settings input { max-width: 110px; margin: 0; }
+    #settings p { width: 100%; }
+    #connection {
+      flex: 1;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      text-align: center;
+      color: var(--muted);
+      padding: 36px;
+      gap: 10px;
+    }
+    #connection strong { color: var(--text); font-size: 20px; }
+    #grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: minmax(276px, 1fr);
+      padding: var(--gap);
+      gap: var(--gap);
+    }
+    #grid.layout-top-bottom { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(220px, auto); }
+    article {
+      --inset: clamp(12px, 1.4vw, 22px);
+      container-type: inline-size;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    article.master { border-color: var(--mint); }
+    .deck-top { padding: 9px var(--inset); min-height: 40px; border-bottom: 1px solid var(--line); }
+    .number { flex-shrink: 0; font: 700 15px var(--mono); letter-spacing: .06em; }
+    .model { flex: 1; font-size: 12px; color: var(--muted); }
+    .status { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+    .state-playing .status { color: var(--mint); }
+    .state-standby .status, .status.stale, .readouts .delayed { color: var(--amber); }
+    .master-chip, .flag, .live-chip {
+      padding: 3px 6px;
+      border-radius: 4px;
+      font: 700 11px/1.15 var(--mono);
+      letter-spacing: .04em;
+      white-space: nowrap;
+    }
+    .master-chip, .flag.on { background: var(--mint); color: var(--bg); }
+    .flag { color: var(--muted); background: var(--raised); }
+    .flag.on.air { color: #201302; background: var(--amber); }
+    .live-chip { color: var(--mint); background: #12332b; }
+    .track { padding: 12px var(--inset) 0; }
+    .track-copy { flex: 1; min-width: 0; }
+    .art { width: 42px; height: 42px; border-radius: 4px; }
+    h2 { font-size: clamp(17px, 3.4cqw, 26px); line-height: 1.24; font-weight: 680; }
+    .artist { margin-top: 3px; color: var(--muted); font-size: 13px; }
+    .readouts { padding: 10px var(--inset) 12px; justify-content: space-between; }
+    .readouts small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: .06em;
+      margin-bottom: 3px;
+    }
+    .clock, .tempo {
+      font: 600 clamp(26px, 7.8cqw, 60px)/1 var(--mono);
+      letter-spacing: -.055em;
+      color: #fff;
+    }
+    .clock.urgent { color: var(--amber); }
+    .tempo { font-size: clamp(24px, 6cqw, 46px); color: var(--blue); }
+    .master .tempo { color: var(--mint); }
+    .bpm { text-align: right; }
+    .wave { position: relative; margin: 0 var(--inset); flex: 1; min-height: 65px; background: var(--bg); }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .wave-note { text-align: center; overflow-wrap: anywhere; padding: 6px; position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); font-size: 12px; }
+    .rail { margin: 5px var(--inset) 0; height: 3px; background: #2b3644; }
+    .rail div { height: 100%; background: var(--blue); transform-origin: left; }
+    .master .rail div { background: var(--mint); }
+    .track-time, .foot { justify-content: space-between; color: var(--muted); font-size: 12px; }
+    .track-time { padding: 6px var(--inset) 9px; }
+    .track-time b { font: 500 13px var(--mono); color: var(--text); }
+    .track-time .progress { font-weight: 700; color: var(--blue); }
+    .foot { border-top: 1px solid var(--line); padding: 8px var(--inset); flex-wrap: wrap; gap: 8px; }
+    .flags { gap: 5px; }
+    .foot span { white-space: nowrap; }
+    .cues { color: #d4dfea; }
+    .format { margin-left: auto; }
+    .inactive {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      justify-content: center;
+      align-items: center;
+      padding: 20px 6px;
+      color: var(--muted);
+      text-align: center;
+      font-size: 13px;
+    }
+    .inactive svg { width: 72px; height: 88px; stroke: #617288; stroke-width: 1.5; fill: none; }
+    .state-offline { background: #0e1216; color: var(--muted); }
+    .state-offline > :not(.deck-top, .inactive), article:not(.state-offline) .inactive { display: none; }
+    @media (min-width: 900px) {
+      .layout-top-bottom article:not(.state-offline) {
+        display: grid;
+        grid-template-columns: 33% minmax(0, 1fr);
+        grid-template-rows: auto 1fr auto auto auto;
+      }
+      .layout-top-bottom .deck-top, .layout-top-bottom .foot { grid-column: 1 / -1; }
+      .layout-top-bottom .track { grid-area: 2 / 1; }
+      .layout-top-bottom .readouts { grid-area: 3 / 1 / 5 / 2; }
+      .layout-top-bottom .wave { grid-area: 2 / 2; margin-top: 12px; }
+      .layout-top-bottom .rail { grid-area: 3 / 2; }
+      .layout-top-bottom .track-time { grid-area: 4 / 2; }
+      .layout-top-bottom .clock { font-size: 2.65cqw; }
+      .layout-top-bottom .tempo { font-size: 2.1cqw; }
+    }
+    @media (max-width: 860px) {
+      .topbar { flex-wrap: wrap; padding: 10px 12px; gap: 10px; }
+      .brand { flex: 1; gap: 7px; }
+      .brand svg { width: 28px; }
+      h1 { font-size: 14px; }
+      .brand small { font-size: 10px; }
+      #masterWatch { order: 3; flex-basis: 100%; padding: 0; border: none; font-size: 13px; }
+      .system { gap: 10px; padding: 7px 12px; flex-wrap: wrap; }
+      #linkMessage { flex-basis: 100%; }
+      #mode { margin-left: auto; }
+      .actions { gap: 6px; }
+      button { padding: 0 9px; }
+      #settings { max-height: 40vh; overflow-y: auto; }
+      #settings label { flex: 1 1 140px; justify-content: space-between; }
+      #settings input { width: 95px; }
+      #grid.layout-auto { grid-template-columns: minmax(0, 1fr); }
+      #grid { grid-auto-rows: auto; }
+      .wave { min-height: 85px; }
+      .state-offline { min-height: 100px; }
+      .inactive { flex-direction: row; padding: 8px 6px; }
+      .inactive svg { width: 32px; height: 39px; }
+    }
+    @media (max-height: 840px) and (min-width: 861px) {
+      .track { padding-top: 9px; }
+      .readouts { padding-block: 7px; }
+      .clock { font-size: min(7.8cqw, 5.4vh); }
+      .tempo { font-size: min(6cqw, 4.4vh); }
+      .wave { min-height: 56px; }
+    }
+    @media (max-height: 760px) and (min-width: 861px) {
+      .topbar { padding-block: 7px; }
+      .deck-top, .foot, .track-time { padding-block: 5px; min-height: 0; }
+      .track { padding-top: 7px; }
+      .readouts { padding-block: 6px; }
+      .clock { font-size: min(6cqw, 36px); }
+      .tempo { font-size: min(5cqw, 32px); }
+      .wave { min-height: 52px; }
+    }
+    @media (max-height: 545px) { header { position: static; } }
+    @media (max-width: 390px) {
+      .brand svg { width: 22px; }
+      .actions button { font-size: 12px; padding: 0 8px; }
+      .system { gap: 7px; font-size: 11px; }
+      #mode { padding-left: 8px; }
+      #readCount { display: none; }
+    }
+    @container (max-width: 525px) {
+      .foot { font-size: 11px; }
+      .deck-top { gap: 7px; }
+      .live-chip { display: none; }
+      .wave-points { display: none; }
+    }
+    @container (max-width: 320px) {
+      .deck-top, .foot, .readouts { flex-wrap: wrap; gap: 5px; }
+      .readouts { align-items: flex-start; }
+      .number { font-size: 13px; }
+      .model { display: none; }
+      .status { margin-left: auto; }
+      .clock { font-size: min(14cqw, 23px); }
+      .tempo { font-size: min(13cqw, 20px); }
+      .track-time { flex-wrap: wrap; gap: 2px; }
+      .track-time b { font-size: 11px; }
+      .artist { font-size: 12px; }
+      .inactive { flex-direction: column; }
+      .format { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div class="brand">
+        <svg aria-hidden="true" viewBox="0 0 32 32" fill="none">
+          <path stroke="currentColor" stroke-width="2.9" stroke-linecap="round"
+                d="M4 14.25V17.75 M8 10.75V21.25 M12 12.5V19.5 M16 6V26 M20 9.75V22.25 M24 12.5V19.5 M28 14.5V17.5"/>
+        </svg>
+        <div><h1>PRO DJ LINK</h1><small>远程监看</small></div>
+      </div>
+      <div id="masterWatch"><strong>等待 MASTER</strong><b></b><span class="ellipsis"></span></div>
+      <div class="actions">
+        <button id="settingsButton" type="button" aria-expanded="false" aria-controls="settings">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h4m4 0h8M2 15h8m4 0h4"/><circle cx="8" cy="5" r="2"/><circle cx="12" cy="15" r="2"/></svg>
+          显示
+        </button>
+        <button id="refreshButton" type="button" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 8a7 7 0 1 0-.7 6M17 2v6h-6"/></svg>
+          刷新
+        </button>
+      </div>
+    </div>
+    <div id="settings" hidden>
+      <label>布局<select id="layoutSelect"><option value="auto">自动布局</option><option value="left-right">左右布局</option><option value="top-bottom">上下布局</option></select></label>
+      <label>波形<select id="waveformModeSelect"><option value="auto">自动波形</option><option value="three-band">3Band</option><option value="rgb">RGB</option><option value="blue">Blue</option></select></label>
+      <label>视图<select id="waveformViewSelect"><option value="overview">总览</option><option value="follow">跟随</option></select></label>
+      <label>高度<input id="waveformHeightScale" type="range" min="70" max="150" value="100"></label>
+      <label>亮度<input id="waveformBrightness" type="range" min="70" max="150" value="100"></label>
+      <p>网页仅切换已读取的波形。需要其他格式时，请在桌面端选择。</p>
+    </div>
+    <div class="system">
+      <span id="status" role="status">正在连接</span>
+      <span id="summary">—</span>
+      <span id="mode">—</span>
+      <span id="packetRate" hidden></span>
+      <span id="readCount" hidden></span>
+      <span id="linkMessage"></span>
+      <span id="notice" role="status" hidden></span>
+    </div>
+  </header>
+  <div id="connection" role="status"><strong>正在连接监看服务</strong><p>等待桌面端发送实时状态</p></div>
+  <main id="grid" aria-label="碟机状态" hidden></main>
+  <template id="deckTemplate">
+    <article>
+      <div class="deck-top">
+        <span class="number"></span>
+        <span class="model ellipsis"></span>
+        <b class="master-chip" hidden>MASTER</b>
+        <b class="live-chip" hidden>LIVE</b>
+        <span class="status"></span>
+      </div>
+      <div class="inactive">
+        <svg viewBox="0 0 72 88" aria-hidden="true">
+          <rect x="4" y="2" width="64" height="84" rx="6"/>
+          <rect x="12" y="9" width="48" height="18" rx="2"/>
+          <path d="M12 34h8m5 0h8m5 0h8m5 0h8M60 49v28m-3-14h6"/>
+          <circle cx="34" cy="60" r="18"/><circle cx="34" cy="60" r="12"/>
+          <circle cx="12" cy="76" r="3"/>
+        </svg>
+        <span>等待碟机连接</span>
+      </div>
+      <div class="track">
+        <img class="art" alt="" hidden>
+        <div class="track-copy"><h2 class="ellipsis"></h2><p class="artist ellipsis"></p></div>
+      </div>
+      <div class="readouts">
+        <div><small class="clock-label">剩余时间</small><strong class="clock"></strong></div>
+        <div class="bpm"><small>实时BPM</small><strong class="tempo"></strong></div>
+      </div>
+      <div class="wave">
+        <canvas aria-label="曲目波形与 Cue 标记"></canvas>
+        <span class="wave-note"></span>
+      </div>
+      <div class="rail" aria-hidden="true"><div></div></div>
+      <div class="track-time">
+        <span>已播 <b class="elapsed"></b></span><span class="progress"></span><span>总时长 <b class="total"></b></span>
+      </div>
+      <div class="foot">
+        <div class="flags"><span class="flag air">播出</span><span class="flag sync">同步</span></div>
+        <span class="beat"></span>
+        <span class="cues"></span><span class="beat-grid"></span>
+        <span class="format"><span class="wave-style"></span><span class="wave-points"></span></span>
+      </div>
+    </article>
+  </template>
+  <script>
+    const LAYOUT_STORAGE_KEY = 'prodjlink.webDeckLayout';
+    const WAVEFORM_SETTINGS_STORAGE_KEY = 'prodjlink.webWaveformSettings';
+    const layouts = new Set(['auto', 'left-right', 'top-bottom']);
+    const waveformModes = new Set(['auto', 'three-band', 'rgb', 'blue']);
+    const waveformViewModes = new Set(['overview', 'follow']);
+    const maxWaveformImageCache = 24;
+    const followWaveformWindowMs = 60000;
+    const defaultWaveformSettings = {mode: 'auto', viewMode: 'overview', heightScale: 1, brightness: 1};
+    const state = {
+      monitor: null,
+      online: false,
+      refreshing: false,
+      layout: normalizeLayout(readSetting(LAYOUT_STORAGE_KEY)),
+      waveformSettings: readWaveformSettings()
+    };
+    const els = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), (el) => [el.id, el]));
+    const waveformImageCache = new Map();
+    let noticeTimer;
+    let frame;
+    init();
+
+    function readSetting(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+
+    function saveSetting(key, value) {
+      try { localStorage.setItem(key, value); } catch { /* Private browsing may disable storage. */ }
+    }
+
+    function init() {
+      syncWaveformControls();
+      applyLayout();
+      els.settingsButton.addEventListener('click', () => {
+        els.settings.hidden = !els.settings.hidden;
+        els.settingsButton.setAttribute('aria-expanded', String(!els.settings.hidden));
+        schedulePaint();
+      });
+      els.layoutSelect.addEventListener('change', () => {
+        state.layout = normalizeLayout(els.layoutSelect.value);
+        saveSetting(LAYOUT_STORAGE_KEY, state.layout);
+        applyLayout();
+        schedulePaint();
+      });
+      [els.waveformModeSelect, els.waveformViewSelect, els.waveformHeightScale, els.waveformBrightness].forEach((control) => {
+        control.addEventListener('input', updateWaveformSettingsFromControls);
+        control.addEventListener('change', updateWaveformSettingsFromControls);
+      });
+      els.refreshButton.addEventListener('click', refreshCurrentTracks);
+      window.addEventListener('resize', schedulePaint);
+      connect();
+    }
+
+    function connect() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(protocol + '//' + location.host + '/ws');
+      let deadline;
+      ws.addEventListener('open', () => {
+        state.online = true;
+        schedulePaint();
+      });
+      ws.addEventListener('close', () => {
+        clearTimeout(deadline);
+        state.online = false;
+        state.monitor = null;
+        waveformImageCache.clear();
+        els.notice.hidden = true;
+        schedulePaint();
+        setTimeout(connect, 1200);
+      });
+      ws.addEventListener('message', (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type !== 'state') return;
+        const next = message.payload;
+        if (!next?.running || next.startedAt !== state.monitor?.startedAt) {
+          waveformImageCache.clear();
+          els.grid.replaceChildren();
+        }
+        state.monitor = mergeMonitorState(state.monitor, next);
+        schedulePaint();
+        // Active decks receive a desktop watchdog update at least once per second.
+        clearTimeout(deadline);
+        if (next?.running && next.decks?.some((deck) => deck.connected)) {
+          deadline = setTimeout(() => {
+            state.online = false;
+            state.monitor = null;
+            schedulePaint();
+            ws.close();
+          }, 5000);
+        }
+      });
+    }
+
+    function canRefresh() {
+      const monitor = state.monitor;
+      return state.online && !state.refreshing && monitor?.running === true &&
+        monitor.linkStatus?.mode === 'full' && monitor.linkStatus.ready === true;
+    }
+
+    function notify(message) {
+      clearTimeout(noticeTimer);
+      els.notice.textContent = message;
+      els.notice.hidden = false;
+      noticeTimer = setTimeout(() => { els.notice.hidden = true; }, 3500);
+    }
+
+    async function refreshCurrentTracks() {
+      if (!canRefresh()) return;
+      state.refreshing = true;
+      els.refreshButton.disabled = true;
+      const monitor = state.monitor;
+      try {
+        const response = await fetch('/refresh', {method: 'POST', cache: 'no-store'});
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) throw new Error('refresh failed');
+        if (monitor.startedAt !== state.monitor?.startedAt) return;
+        const count = payload.result?.refreshed;
+        notify(count ? '已安排刷新 ' + count + ' 首曲目' : '暂无可刷新的曲目');
+      } catch {
+        if (state.online) notify('刷新失败，请检查桌面端连接');
+      } finally {
+        state.refreshing = false;
+        els.refreshButton.disabled = !canRefresh();
+      }
+    }
+
+    function schedulePaint() {
+      if (frame) return;
+      frame = requestAnimationFrame(paint);
+    }
+
+    function setText(el, value) {
+      if (el.textContent !== value) el.textContent = value;
+    }
+
+    function paint() {
+      frame = null;
+      const monitor = state.monitor;
+      const running = state.online && monitor?.running;
+      const decks = running ? buildDecks(monitor) : [];
+      const link = running && monitor.linkStatus;
+      const health = running && monitor.linkHealth;
+      els.refreshButton.disabled = !canRefresh();
+      els.refreshButton.title = canRefresh() ? '刷新当前曲目的曲库数据' : '完整监看就绪后才能刷新';
+      setText(els.status, state.online ? '实时连接' : '重连中');
+      els.status.classList.toggle('online', state.online);
+      setText(els.summary, running ? '在线 ' + decks.filter((deck) => deck.connected).length + ' / ' + decks.length : '—');
+      setText(els.mode, link ? (link.mode === 'full' ? '完整监看' : '被动监听') : '—');
+      els.packetRate.hidden = !Number.isFinite(health?.packetsPerSecond);
+      els.readCount.hidden = !Number.isFinite(health?.reads);
+      if (!els.packetRate.hidden) setText(els.packetRate, '接收 ' + health.packetsPerSecond + ' 包/秒');
+      if (!els.readCount.hidden) setText(els.readCount, '曲库读取 ' + health.reads + ' 次');
+      setText(els.linkMessage, (link?.message || '').replace(/^完整监看\s*·\s*/, ''));
+      els.linkMessage.hidden = !link?.message;
+      els.linkMessage.classList.toggle('attention', link?.ready === false || Boolean(health?.paused));
+      updateMasterWatch(decks);
+      els.grid.hidden = !decks.length;
+      els.connection.hidden = !els.grid.hidden;
+      if (els.grid.hidden) {
+        setText(els.connection.querySelector('strong'), state.online ? '等待桌面端开始监看' : '监看连接已断开');
+        setText(els.connection.querySelector('p'), state.online ? '请在桌面端检查网卡和监听状态' : '正在自动重连，请检查网络和桌面端服务');
+        els.grid.replaceChildren();
+        return;
+      }
+      while (els.grid.children.length > decks.length) els.grid.lastElementChild.remove();
+      decks.forEach((deck, i) => {
+        if (!els.grid.children[i]) els.grid.append(els.deckTemplate.content.firstElementChild.cloneNode(true));
+        renderDeck(els.grid.children[i], deck);
+      });
+      decks.forEach((deck, i) => {
+        if (deck.connected && deck.waveform?.points?.length) drawWaveform(els.grid.children[i].querySelector('canvas'), deck, state.waveformSettings);
+      });
+    }
+
+    function updateMasterWatch(decks) {
+      const master = decks.find((deck) => deck.connected && deck.isMaster);
+      const playing = decks.filter((deck) => deck.connected && deck.stateClass === 'playing');
+      const status = master ? 'MASTER D' + master.id : '等待 MASTER';
+      setText(els.masterWatch.querySelector('strong'), status);
+      setText(els.masterWatch.querySelector('b'), master?.bpm != null ? master.bpm.toFixed(2) + ' BPM' : '');
+      setText(els.masterWatch.querySelector('span'), playing.length ? 'LIVE ' + playing.map((deck) => 'D' + deck.id).join(' · ') : '');
+      els.masterWatch.classList.toggle('has-master', Boolean(master));
+    }
+
+    function buildDecks(monitor) {
+      if (Array.isArray(monitor.decks)) return monitor.decks.map(normalizeVjDeck);
+
+      const devices = monitor.devices || [];
+      const statuses = monitor.statuses || [];
+      const metadata = monitor.metadata || [];
+      const cues = monitor.cues || [];
+      const beatGrids = monitor.beatGrids || [];
+      const artwork = monitor.artwork || [];
+      const waveforms = monitor.waveforms || [];
+      const nowMs = Date.now();
+      const ids = new Set([1, 2, 3, 4]);
+      devices.forEach((item) => ids.add(Number(item.id)));
+      statuses.forEach((item) => ids.add(Number(item.deviceId)));
+      const metaByDeck = new Map(metadata.map((item) => [Number(item.layerId || item.deviceId), item]));
+      const cuesByDeck = new Map(cues.map((item) => [Number(item.layerId || item.deviceId), item]));
+      const beatGridByDeck = new Map(beatGrids.map((item) => [Number(item.layerId || item.deviceId), item]));
+      const artworkByDeck = new Map(artwork.map((item) => [Number(item.layerId || item.deviceId), item]));
+      const wfByDeck = buildWaveformLookup(waveforms, state.waveformSettings.mode);
+
+      return Array.from(ids).filter((id) => Number.isFinite(id) && id > 0).sort((a, b) => a - b).slice(0, 8).map((id) => {
+        const device = devices.find((item) => Number(item.id) === id);
+        const status = statuses.find((item) => Number(item.deviceId) === id) || {};
+        const rawMeta = metaByDeck.get(id) || null;
+        const rawWaveformData = wfByDeck.get(id) || null;
+        const rawCueList = cuesByDeck.get(id) || null;
+        const rawBeatGrid = beatGridByDeck.get(id) || null;
+        const rawCover = artworkByDeck.get(id) || null;
+        const meta = dataMatchesDeckTrack(rawMeta, status) ? rawMeta : {};
+        const rawWaveform = dataMatchesDeckTrack(rawWaveformData, status) ? rawWaveformData : null;
+        const cueList = dataMatchesDeckTrack(rawCueList, status) ? rawCueList : null;
+        const beatGrid = dataMatchesDeckTrack(rawBeatGrid, status) ? rawBeatGrid : null;
+        const cover = dataMatchesDeckTrack(rawCover, status) ? rawCover : null;
+        const elapsedMs = projectPlaybackPositionMs(status, beatGrid, nowMs);
+        const totalMs = firstNumber(status.trackLengthMs, meta.trackLengthMs, rawWaveform?.totalTimeMs);
+        const remainingMs = totalMs !== null && elapsedMs !== null ? Math.max(0, totalMs - elapsedMs) : null;
+        const waveform = rawWaveform ? Object.assign({}, rawWaveform, {
+          playheadRatio: totalMs && elapsedMs !== null ? Math.max(0, Math.min(1, elapsedMs / totalMs)) : null
+        }) : null;
+        const rawState = status.playStateName || (status.lastBeatPacket ? 'Beat' : device ? 'Linked' : 'No Link');
+        const stateClass = deckStateClass(device, rawState, status);
+        return {
+          id,
+          name: device?.name,
+          progress: totalMs && elapsedMs !== null ? elapsedMs / totalMs : null,
+          trackKey: trackReferenceKeyFromStatus(status),
+          connected: Boolean(device || status.lastSeen || status.lastBeatPacket),
+          title: status.title || meta.title || (device ? (device.name || 'CDJ') + ' 已连接' : '等待曲名数据'),
+          artist: status.artist || meta.artist || '',
+          bpm: firstNumber(status.effectiveBpm, status.trackBpm, meta.tempo),
+          state: statusNameZh(rawState),
+          stateBadge: deckStateBadge(stateClass, rawState),
+          stateClass,
+          elapsedMs,
+          totalMs,
+          remainingMs,
+          waveform,
+          cueList,
+          beatGrid,
+          artwork: cover,
+          dbRequest: null,
+          ip: device?.ip || status.source || '-',
+          beat: firstNumber(status.beatInMeasure),
+          isMaster: Boolean(status.isMaster),
+          isSync: Boolean(status.isSync),
+          isOnAir: Boolean(status.isOnAir)
+        };
+      });
+    }
+
+    function normalizeVjDeck(deck) {
+      const stateClass = !deck.connected ? 'offline' : deck.playing ? 'playing' : 'standby';
+      const valid = deck.connected && deck.timingValid !== false;
+      const progress = valid ? firstNumber(deck.progress) : null;
+      const waveforms = Array.isArray(deck.waveforms) ? deck.waveforms : [];
+      const waveform = chooseWaveform(waveforms, state.waveformSettings.mode) || deck.waveform || null;
+      return {
+        id: deck.id,
+        name: deck.name,
+        timingStale: Boolean(deck.timingStale),
+        progress,
+        trackKey: deck.trackKey || null,
+        connected: Boolean(deck.connected),
+        title: deck.title || '',
+        artist: deck.artist || '',
+        bpm: firstNumber(deck.bpm),
+        state: deck.stateLabel || statusNameZh(deck.state),
+        stateBadge: deck.playing ? '正在播放' : deck.connected ? '待播' : '未连接',
+        stateClass,
+        elapsedMs: valid ? firstNumber(deck.elapsedMs) : null,
+        totalMs: firstNumber(deck.totalMs),
+        remainingMs: valid ? firstNumber(deck.remainingMs) : null,
+        waveform: waveform ? Object.assign({}, waveform, {playheadRatio: progress}) : null,
+        waveforms,
+        cueList: deck.cues || null,
+        beatGrid: deck.beatGrid || null,
+        artwork: null,
+        dbRequest: deck.db || null,
+        ip: '',
+        beat: firstNumber(deck.beatInMeasure),
+        isMaster: Boolean(deck.master),
+        isSync: Boolean(deck.sync),
+        isOnAir: Boolean(deck.onAir)
+      };
+    }
+
+    function mergeMonitorState(previousState, nextState) {
+      if (!previousState?.running || !nextState?.running || previousState.startedAt !== nextState.startedAt) return nextState || {};
+      if (!Array.isArray(previousState.decks) || !Array.isArray(nextState?.decks)) return nextState || {};
+      const previousById = new Map(previousState.decks.map((deck) => [Number(deck.id), deck]));
+      const sameHeavyRevision = nextState.heavyRevision === previousState.heavyRevision;
+      return Object.assign({}, nextState, {
+        decks: nextState.decks.map((deck) => mergeDeckHeavyData(previousById.get(Number(deck.id)), deck, sameHeavyRevision))
+      });
+    }
+
+    function mergeDeckHeavyData(previousDeck, nextDeck, sameHeavyRevision) {
+      if (!previousDeck?.connected || !nextDeck?.connected) return nextDeck;
+      const sameTrack = Boolean(nextDeck.trackKey) && nextDeck.trackKey === previousDeck.trackKey;
+      if (!sameTrack || !sameHeavyRevision) return nextDeck;
+
+      const merged = Object.assign({}, nextDeck);
+      // A full update can intentionally clear a waveform, even for the same track.
+      if (!('waveforms' in merged) && !('waveform' in merged)) {
+        merged.waveforms = previousDeck.waveforms;
+        merged.waveform = previousDeck.waveform;
+      }
+      for (const key of ['cues', 'beatGrid']) {
+        if (!(key in merged)) merged[key] = previousDeck[key];
+      }
+      return merged;
+    }
+
+    function dataMatchesDeckTrack(item, status) {
+      if (!item) return false;
+      const dataTrackId = firstNumber(item.trackId);
+      if (dataTrackId === null) return true;
+      const statusTrackId = firstNumber(status?.trackId);
+      return statusTrackId !== null && dataTrackId === statusTrackId;
+    }
+
+    function buildWaveformLookup(waveforms, mode) {
+      const grouped = new Map();
+      (waveforms || []).forEach((waveform) => {
+        const id = Number(waveform.layerId);
+        if (!Number.isFinite(id)) return;
+        const list = grouped.get(id) || [];
+        list.push(waveform);
+        grouped.set(id, list);
+      });
+      const byDeck = new Map();
+      grouped.forEach((items, id) => byDeck.set(id, chooseWaveform(items, mode)));
+      return byDeck;
+    }
+
+    function chooseWaveform(waveforms, mode) {
+      const normalizedMode = waveformModes.has(mode) ? mode : 'auto';
+      const exact = normalizedMode === 'auto' ? waveforms : waveforms.filter((waveform) => waveform.style === normalizedMode);
+      const pool = exact.length ? exact : waveforms;
+      return pool.slice().sort((a, b) => waveformScore(b, normalizedMode) - waveformScore(a, normalizedMode))[0] || null;
+    }
+
+    function waveformScore(waveform, mode) {
+      const styleScore = {'three-band': 90, rgb: 80, blue: 70};
+      const exactBonus = mode !== 'auto' && waveform.style === mode ? 100 : 0;
+      const base = styleScore[waveform.style] || (waveform.kind === 'big' ? 60 : 50);
+      const kindBonus = waveform.kind === 'big' ? 5 : 0;
+      return exactBonus + base + kindBonus;
+    }
+
+    function renderDeck(card, deck) {
+      const find = (selector) => card.querySelector(selector);
+      const wasConnected = card.dataset.id === String(deck.id) && card.dataset.seen === 'yes';
+      if (card.dataset.id !== String(deck.id)) {
+        card.dataset.seen = 'no';
+        card.dataset.id = deck.id;
+        card.setAttribute('aria-label', '碟机 ' + deck.id);
+      }
+      card.className = deck.connected ? 'state-' + deck.stateClass + (deck.isMaster ? ' master' : '') : 'state-offline';
+      setText(find('.number'), 'DECK ' + String(deck.id).padStart(2, '0'));
+      setText(find('.model'), deck.connected ? deck.name || '' : '');
+      find('.master-chip').hidden = !deck.connected || !deck.isMaster;
+      find('.live-chip').hidden = !deck.connected || deck.stateClass !== 'playing';
+      const status = find('.status');
+      status.title = deck.connected ? deck.state : '';
+      if (!deck.connected) {
+        status.classList.toggle('stale', wasConnected);
+        setText(status, wasConnected ? '已失联' : '未连接');
+        setText(find('.inactive span'), wasConnected ? '信号中断，等待重新连接' : '等待碟机连接');
+        return;
+      }
+      card.dataset.seen = 'yes';
+      status.classList.remove('stale');
+      setText(status, deck.stateBadge);
+      const art = find('.art');
+      const url = deck.artwork?.dataUrl || '';
+      art.hidden = !/^data:image\/(?:jpeg|png|webp);base64,/i.test(url);
+      if (art.hidden) art.removeAttribute('src');
+      else if (art.getAttribute('src') !== url) art.src = url;
+      setText(find('h2'), deck.title || '等待曲名数据');
+      setText(find('.artist'), deck.artist || '—');
+      setText(find('.tempo'), deck.bpm !== null ? deck.bpm.toFixed(2) : '--.--');
+      const clock = find('.clock');
+      const label = find('.clock-label');
+      const delayed = deck.timingStale && deck.elapsedMs !== null;
+      setText(label, delayed ? '剩余时间 · 延迟' : '剩余时间');
+      label.classList.toggle('delayed', delayed);
+      setText(clock, deck.remainingMs !== null ? '-' + formatDuration(deck.remainingMs) : '--:--.---');
+      clock.classList.toggle('urgent', deck.remainingMs !== null && deck.remainingMs <= 30000 && deck.stateClass === 'playing');
+      setText(find('.elapsed'), deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---');
+      setText(find('.total'), deck.totalMs !== null ? formatDuration(deck.totalMs) : '--:--.---');
+      const progress = deck.progress !== null ? clampRatio(deck.progress) : null;
+      setText(find('.progress'), progress !== null ? (progress * 100).toFixed(1) + '%' : '—');
+      find('.rail div').style.transform = 'scaleX(' + (progress || 0) + ')';
+      find('.air').classList.toggle('on', deck.isOnAir);
+      find('.sync').classList.toggle('on', deck.isSync);
+      setText(find('.beat'), '拍位 ' + (deck.beat ?? '—'));
+      const cue = deck.cueList;
+      setText(find('.cues'), cue ? 'Hot Cue ' + (cue.hotCueCount ?? '—') + ' · Loop ' + (cue.loopCount ?? '—') : 'Cue —');
+      setText(find('.beat-grid'), deck.beatGrid ? '网格 ' + (deck.beatGrid.beatCount ?? '—') + ' 拍' : '网格 —');
+      const hasWave = Boolean(deck.waveform?.points?.length);
+      const note = find('.wave-note');
+      note.hidden = hasWave;
+      find('canvas').hidden = !hasWave;
+      if (!hasWave) {
+        const passive = state.monitor.linkStatus?.mode === 'passive';
+        setText(note, passive ? '被动监听 · 仅显示已接收的波形' : dbRequestLabel(deck.dbRequest));
+      }
+      setText(find('.wave-style'), hasWave ? waveformStyleLabel(deck.waveform) : '');
+      setText(find('.wave-points'), hasWave ? ' ' + waveformPointLabel(deck.waveform) : '');
+    }
+
+    function drawWaveform(canvas, deck, settings) {
+      if (!canvas) return;
+      const waveform = deck?.waveform || null;
+      const waveformSettings = normalizeWaveformSettings(settings);
+      const prepared = prepareWaveformCanvas(canvas);
+      const ctx = prepared.ctx;
+      const width = prepared.width;
+      const height = prepared.height;
+      ctx.clearRect(0, 0, width, height);
+      try {
+        const waveformImage = getNaturalWaveformImage(waveform, waveformSettings, deck.trackKey);
+        const viewport = getWaveformViewport(width, deck, waveform, waveformSettings);
+        drawWaveformBackgroundAnnotations(ctx, width, height, deck, viewport);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(waveformImage, viewport.imageX, 0, viewport.imageWidth, height);
+        drawWaveformForegroundAnnotations(ctx, width, height, deck, viewport);
+        if (waveform.playheadRatio !== null && waveform.playheadRatio !== undefined) {
+          drawPlayheadLine(ctx, viewport.playheadX, height);
+        }
+      } catch (error) {
+        console.warn('Waveform draw failed', error);
+        ctx.fillStyle = 'rgba(170,184,180,0.72)';
+        ctx.font = '18px system-ui, sans-serif';
+        ctx.fillText('波形绘制等待下一帧', 18, 34);
+      }
+    }
+
+    function getWaveformViewport(width, deck, waveform, settings) {
+      const progress = waveform?.playheadRatio !== null && waveform?.playheadRatio !== undefined ? clampRatio(waveform.playheadRatio) : null;
+      if (settings.viewMode !== 'follow' || progress === null) {
+        return {
+          imageX: 0,
+          imageWidth: width,
+          playheadX: progress === null ? null : Math.round(width * progress)
+        };
+      }
+
+      const totalMs = firstNumber(deck?.totalMs, waveform?.totalTimeMs);
+      const visibleRatio = totalMs && totalMs > 0 ? clampNumber(followWaveformWindowMs / totalMs, 0.12, 1, 0.25) : 0.25;
+      const imageWidth = Math.max(width, Math.round(width / visibleRatio));
+      const playheadX = Math.round(width * 0.5);
+      return {
+        imageX: Math.round(playheadX - imageWidth * progress),
+        imageWidth,
+        playheadX
+      };
+    }
+
+    function drawPlayheadLine(ctx, x, height) {
+      if (x === null || x === undefined) return;
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, 8);
+      ctx.lineTo(x, height - 8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawWaveformBackgroundAnnotations(ctx, width, height, deck, viewport) {
+      const totalMs = firstNumber(deck?.totalMs, deck?.waveform?.totalTimeMs);
+      if (!totalMs || totalMs <= 0) return;
+      drawLoopRegions(ctx, width, height, deck?.cueList, totalMs, viewport);
+    }
+
+    function drawWaveformForegroundAnnotations(ctx, width, height, deck, viewport) {
+      const totalMs = firstNumber(deck?.totalMs, deck?.waveform?.totalTimeMs);
+      if (!totalMs || totalMs <= 0) return;
+      drawBeatGridMarkers(ctx, width, height, deck?.beatGrid, totalMs, viewport);
+      drawCueMarkers(ctx, width, height, deck?.cueList, totalMs, viewport);
+    }
+
+    function drawLoopRegions(ctx, width, height, cueList, totalMs, viewport) {
+      (cueList?.cues || []).forEach((cue) => {
+        if (!cue.isLoop || cue.positionMs == null || cue.loopMs === null || cue.loopMs === undefined) return;
+        const x = timeToWaveformX(cue.positionMs, totalMs, width, viewport);
+        const endX = timeToWaveformX(cue.loopMs, totalMs, width, viewport);
+        const left = Math.max(0, Math.min(x, endX));
+        const right = Math.min(width, Math.max(x, endX));
+        if (right <= left) return;
+        const color = normalizeHexColor(cue.color) || '#e5b552';
+        ctx.fillStyle = hexToRgba(color, cue.hotCueNumber ? 0.22 : 0.16);
+        ctx.fillRect(left, 0, Math.max(1, right - left), height);
+        ctx.strokeStyle = hexToRgba(color, 0.68);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(left + 0.5, 0);
+        ctx.lineTo(left + 0.5, height);
+        ctx.moveTo(right - 0.5, 0);
+        ctx.lineTo(right - 0.5, height);
+        ctx.stroke();
+      });
+    }
+
+    function drawBeatGridMarkers(ctx, width, height, beatGrid, totalMs, viewport) {
+      const beats = beatGrid?.beats || [];
+      if (!beats.length) return;
+      const dense = beats.length > 360;
+      ctx.save();
+      ctx.lineWidth = 1;
+      beats.forEach((beat) => {
+        const timeMs = Number(beat?.[0]);
+        const beatWithinBar = Number(beat?.[1] || 0);
+        if (!Number.isFinite(timeMs)) return;
+        if (dense && beatWithinBar !== 1) return;
+        const x = timeToWaveformX(timeMs, totalMs, width, viewport);
+        if (x < 0 || x > width) return;
+        const downbeat = beatWithinBar === 1;
+        ctx.globalAlpha = downbeat ? 0.95 : 0.52;
+        ctx.strokeStyle = downbeat ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.22)';
+        ctx.beginPath();
+        ctx.moveTo(x, downbeat ? height - 34 : height - 15);
+        ctx.lineTo(x, height - 2);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    function drawCueMarkers(ctx, width, height, cueList, totalMs, viewport) {
+      ctx.save();
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textBaseline = 'top';
+      (cueList?.cues || []).forEach((cue) => {
+        const timeMs = firstNumber(cue.positionMs);
+        if (!Number.isFinite(timeMs)) return;
+        const x = timeToWaveformX(timeMs, totalMs, width, viewport);
+        if (x < 0 || x > width) return;
+        const color = normalizeHexColor(cue.color) || (cue.isLoop ? '#e5b552' : '#55d682');
+        if (cue.hotCueNumber) drawHotCueMarker(ctx, x, width, height, color, cue.label, cue.isLoop);
+        else drawMemoryCueMarker(ctx, x, width, height, color, cue.isLoop);
+      });
+      ctx.restore();
+    }
+
+    function timeToWaveformX(timeMs, totalMs, width, viewport) {
+      const ratio = totalMs ? clampRatio(Number(timeMs || 0) / totalMs) : 0;
+      if (!viewport) return Math.round(ratio * width);
+      return Math.round(viewport.imageX + ratio * viewport.imageWidth);
+    }
+
+    function drawHotCueMarker(ctx, x, width, height, color, label, isLoop) {
+      const safeLabel = String(label || '').slice(0, 2) || 'H';
+      const badgeText = isLoop ? safeLabel + ' LOOP' : safeLabel;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+      ctx.font = '700 11px system-ui, sans-serif';
+      const badgeWidth = Math.max(isLoop ? 42 : 24, Math.ceil(ctx.measureText(badgeText).width) + 12);
+      const badgeHeight = 18;
+      const badgeX = Math.max(3, Math.min(width - badgeWidth - 3, x - Math.round(badgeWidth / 2)));
+      ctx.fillStyle = color;
+      ctx.fillRect(badgeX, 4, badgeWidth, badgeHeight);
+      ctx.beginPath();
+      ctx.moveTo(x, 4 + badgeHeight + 7);
+      ctx.lineTo(x - 6, 4 + badgeHeight);
+      ctx.lineTo(x + 6, 4 + badgeHeight);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = readableTextColor(color);
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeText, badgeX + badgeWidth / 2, 7);
+      ctx.restore();
+    }
+
+    function drawMemoryCueMarker(ctx, x, width, height, color, isLoop) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x - 6, 11);
+      ctx.lineTo(x + 6, 11);
+      ctx.closePath();
+      ctx.fill();
+      const label = isLoop ? 'Loop' : 'Cue';
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillText(label, Math.min(width - 30, Math.max(4, x + 7)), 8);
+      ctx.restore();
+    }
+
+    function prepareWaveformCanvas(canvas) {
+      const ratio = Math.max(1, window.devicePixelRatio || 1);
+      const rect = canvas.getBoundingClientRect();
+      const width = Math.max(1, Math.round(rect.width || canvas.width || 1));
+      const height = Math.max(1, Math.round(rect.height || canvas.height || 1));
+      const pixelWidth = Math.max(1, Math.round(width * ratio));
+      const pixelHeight = Math.max(1, Math.round(height * ratio));
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      return {ctx, width, height};
+    }
+
+    function getNaturalWaveformImage(waveform, settings, trackKey) {
+      const key = waveformImageCacheKey(waveform, settings, trackKey);
+      const cached = waveformImageCache.get(key);
+      if (cached) {
+        waveformImageCache.delete(key);
+        waveformImageCache.set(key, cached);
+        return cached;
+      }
+      const image = createNaturalWaveformImage(waveform, settings);
+      waveformImageCache.set(key, image);
+      while (waveformImageCache.size > maxWaveformImageCache) {
+        waveformImageCache.delete(waveformImageCache.keys().next().value);
+      }
+      return image;
+    }
+
+    function waveformImageCacheKey(waveform, settings, trackKey) {
+      return [
+        trackKey,
+        state.monitor?.heavyRevision,
+        waveform.lastSeen || '',
+        waveform.layerId || '',
+        waveform.trackId || '',
+        waveform.dbKey || '',
+        waveform.kind || '',
+        waveform.style || '',
+        waveform.pointCount || waveform.points?.length || 0,
+        waveform.originalPointCount || '',
+        waveform.totalTimeMs || '',
+        Math.round((settings.heightScale || 1) * 100),
+        Math.round((settings.brightness || 1) * 100)
+      ].join('|');
+    }
+
+    function createNaturalWaveformImage(waveform, settings) {
+      const points = waveform.points || [];
+      const naturalWidth = Math.max(1, points.length);
+      const naturalHeight = maxNaturalWaveformHeight(points, waveform.style);
+      const image = document.createElement('canvas');
+      image.width = naturalWidth;
+      image.height = naturalHeight;
+      const ctx = image.getContext('2d');
+      ctx.clearRect(0, 0, naturalWidth, naturalHeight);
+      for (let segment = 0; segment < points.length; segment += 1) {
+        const point = points[segment] || [];
+        if (waveform.style === 'rgb' && point.length >= 8) {
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[0], rgbColor(point[1], point[2], point[3], settings.brightness), settings.heightScale);
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[4], rgbColor(point[5], point[6], point[7], settings.brightness), settings.heightScale);
+        } else if (waveform.style === 'three-band' && point.length >= 3) {
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[2], rgbColor(255, 255, 255, settings.brightness), settings.heightScale);
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[1], rgbColor(242, 170, 60, settings.brightness), settings.heightScale);
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[0], rgbColor(114, 186, 255, settings.brightness), settings.heightScale);
+        } else {
+          drawNaturalWaveformBar(ctx, segment, naturalHeight, point[0], pointColor(point, waveform.style, settings.brightness), settings.heightScale);
+        }
+      }
+      return image;
+    }
+
+    function maxNaturalWaveformHeight(points, style) {
+      let max = 1;
+      points.forEach((point) => {
+        if (style === 'three-band') max = Math.max(max, Number(point?.[0] || 0), Number(point?.[1] || 0), Number(point?.[2] || 0));
+        else max = Math.max(max, Number(point?.[0] || 0));
+      });
+      return Math.max(1, Math.ceil(max));
+    }
+
+    function drawNaturalWaveformBar(ctx, x, naturalHeight, level, color, heightScale) {
+      const barHeight = Math.max(1, Math.min(naturalHeight, Math.round(Number(level || 0) * heightScale)));
+      ctx.fillStyle = color;
+      ctx.fillRect(x, naturalHeight - barHeight, 1, barHeight);
+    }
+
+    function clampRatio(ratio) {
+      return Math.max(0, Math.min(1, Number(ratio || 0)));
+    }
+
+    function waveformStyleLabel(waveform) {
+      if (waveform?.style === 'three-band') return '3Band';
+      if (waveform?.style === 'rgb') return 'RGB';
+      if (waveform?.style === 'blue') return 'Blue';
+      return waveform?.kind || 'wave';
+    }
+
+    function waveformPointLabel(waveform) {
+      const pointCount = Number(waveform?.pointCount || waveform?.points?.length || 0);
+      const originalPointCount = Number(waveform?.originalPointCount || 0);
+      if (originalPointCount && originalPointCount !== pointCount) return pointCount + '/' + originalPointCount + '点';
+      return pointCount + '点';
+    }
+
+    function dbRequestLabel(request) {
+      if (!request) return '等待波形';
+      if (request.state === 'pending') return request.stage === 'cue' ? '请求Cue' : '请求曲库/波形';
+      if (request.state === 'ready') return '曲库未提供波形';
+      if (request.state === 'stale') return '曲目变化，等待回填';
+      if (request.state === 'unavailable') return '曲库暂无数据';
+      if (request.state === 'failed') return request.message ? '曲库失败 ' + String(request.message).slice(0, 24) : '曲库请求失败';
+      return '等待波形';
+    }
+
+    function trackReferenceKeyFromStatus(status) {
+      const trackId = firstNumber(status?.trackId);
+      const trackDeviceId = firstNumber(status?.trackDeviceId);
+      const trackSlot = firstNumber(status?.trackSlot);
+      const trackType = firstNumber(status?.trackType);
+      if (!trackId || !trackDeviceId || !trackSlot || !trackType) return null;
+      return trackDeviceId + ':' + trackSlot + ':' + trackType + ':' + trackId;
+    }
+
+    function pointColor(point, style, brightness) {
+      if (style === 'rgb' && point.length >= 4) return rgbColor(point[1], point[2], point[3], brightness);
+      const intensity = Number(point[1] || 0) / 255;
+      return rgbColor(54 + 100 * intensity, 124 + 100 * intensity, 255, brightness);
+    }
+
+    function rgbColor(red, green, blue, brightness) {
+      return 'rgb(' + clampColor(red, brightness) + ',' + clampColor(green, brightness) + ',' + clampColor(blue, brightness) + ')';
+    }
+
+    function clampColor(value, brightness) {
+      return Math.max(0, Math.min(255, Math.round(Number(value || 0) * brightness)));
+    }
+
+    function normalizeHexColor(color) {
+      if (typeof color !== 'string') return null;
+      const trimmed = color.trim();
+      if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+      if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+        return '#' + trimmed.slice(1).split('').map((part) => part + part).join('');
+      }
+      return null;
+    }
+
+    function hexToRgba(color, alpha) {
+      const normalized = normalizeHexColor(color);
+      if (!normalized) return 'rgba(85, 214, 130, ' + alpha + ')';
+      const red = Number.parseInt(normalized.slice(1, 3), 16);
+      const green = Number.parseInt(normalized.slice(3, 5), 16);
+      const blue = Number.parseInt(normalized.slice(5, 7), 16);
+      return 'rgba(' + red + ', ' + green + ', ' + blue + ', ' + alpha + ')';
+    }
+
+    function readableTextColor(color) {
+      const normalized = normalizeHexColor(color);
+      if (!normalized) return '#08110e';
+      const red = Number.parseInt(normalized.slice(1, 3), 16);
+      const green = Number.parseInt(normalized.slice(3, 5), 16);
+      const blue = Number.parseInt(normalized.slice(5, 7), 16);
+      return red * 0.299 + green * 0.587 + blue * 0.114 > 150 ? '#08110e' : '#ffffff';
+    }
+
+    function formatDuration(ms) {
+      const safe = Math.max(0, Number(ms || 0));
+      const minutes = Math.floor(safe / 60000);
+      const seconds = Math.floor((safe % 60000) / 1000);
+      const millis = Math.floor(safe % 1000);
+      return String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0') + '.' + String(millis).padStart(3, '0');
+    }
+
+    function statusNameZh(value) {
+      const map = {Playing: '播放中', Looping: '循环中', Paused: '暂停', Cued: '待播', Beat: '节拍中', Linked: '已连接', 'No Link': '未连接'};
+      return map[value] || value || '未知';
+    }
+
+    function deckStateClass(device, rawState, status) {
+      if (Boolean(status.isPlayingFlag) || ['Playing', 'Looping', 'Beat'].includes(rawState)) return 'playing';
+      if (device || status.lastSeen) return 'standby';
+      return 'offline';
+    }
+
+    function deckStateBadge(stateClass, rawState) {
+      if (stateClass === 'playing') return '正在播放';
+      if (stateClass === 'standby') return '待播';
+      return statusNameZh(rawState);
+    }
+
+    function projectPlaybackPositionMs(status, beatGrid, nowMs) {
+      const positionMs = firstNumber(status?.positionMs);
+      if (positionMs !== null) return projectPositionAnchor(positionMs, status?.positionLastSeen, status, nowMs);
+      const beatNumber = firstNumber(status?.beat);
+      const beatPositionMs = beatNumber !== null ? timeOfBeatGrid(beatGrid, beatNumber) : null;
+      if (beatPositionMs !== null) return projectPositionAnchor(beatPositionMs, status?.lastSeen, status, nowMs);
+      return null;
+    }
+
+    function projectPositionAnchor(positionMs, timestamp, status, nowMs) {
+      const timestampMs = Date.parse(timestamp || '');
+      if (!Number.isFinite(timestampMs)) return positionMs;
+      const isMoving = Boolean(status.isPlayingFlag) || ['Playing', 'Looping', 'Beat'].includes(status.playStateName);
+      if (!isMoving) return positionMs;
+      const ageMs = Math.max(0, Math.min(2000, nowMs - timestampMs));
+      const projected = positionMs + ageMs * playbackSpeedFactor(status);
+      const totalMs = firstNumber(status.trackLengthMs);
+      return totalMs === null ? projected : Math.min(totalMs, projected);
+    }
+
+    function timeOfBeatGrid(beatGrid, beatNumber) {
+      const beats = beatGrid?.beats || [];
+      if (!beats.length || beatNumber < 0) return null;
+      if (beatNumber === 0) return 0;
+      const index = Math.min(beats.length - 1, Math.max(0, Math.round(beatNumber) - 1));
+      const timeMs = Number(beats[index]?.[0]);
+      if (!Number.isFinite(timeMs)) return null;
+      if (beatNumber <= beats.length || beats.length < 2) return timeMs;
+      const previous = Number(beats[beats.length - 2]?.[0]);
+      if (!Number.isFinite(previous)) return timeMs;
+      return timeMs + (timeMs - previous) * (beatNumber - beats.length);
+    }
+
+    function playbackSpeedFactor(status) {
+      const pitchPercent = firstNumber(status?.precisePitchPercent, status?.effectivePitch, status?.sliderPitch);
+      if (pitchPercent === null) return 1;
+      return Math.max(0.25, Math.min(4, 1 + pitchPercent / 100));
+    }
+
+    function readWaveformSettings() {
+      try {
+        return normalizeWaveformSettings(JSON.parse(readSetting(WAVEFORM_SETTINGS_STORAGE_KEY) || '{}'));
+      } catch (_error) {
+        return Object.assign({}, defaultWaveformSettings);
+      }
+    }
+
+    function syncWaveformControls() {
+      const settings = normalizeWaveformSettings(state.waveformSettings);
+      els.waveformModeSelect.value = settings.mode;
+      els.waveformViewSelect.value = settings.viewMode;
+      els.waveformHeightScale.value = String(Math.round(settings.heightScale * 100));
+      els.waveformBrightness.value = String(Math.round(settings.brightness * 100));
+    }
+
+    function updateWaveformSettingsFromControls() {
+      state.waveformSettings = normalizeWaveformSettings({
+        mode: els.waveformModeSelect.value,
+        viewMode: els.waveformViewSelect.value,
+        heightScale: Number(els.waveformHeightScale.value) / 100,
+        brightness: Number(els.waveformBrightness.value) / 100
+      });
+      saveSetting(WAVEFORM_SETTINGS_STORAGE_KEY, JSON.stringify(state.waveformSettings));
+      schedulePaint();
+    }
+
+    function normalizeWaveformSettings(settings) {
+      settings = settings || {};
+      return {
+        mode: waveformModes.has(settings.mode) ? settings.mode : defaultWaveformSettings.mode,
+        viewMode: waveformViewModes.has(settings.viewMode) ? settings.viewMode : defaultWaveformSettings.viewMode,
+        heightScale: clampNumber(settings.heightScale, 0.7, 1.5, defaultWaveformSettings.heightScale),
+        brightness: clampNumber(settings.brightness, 0.7, 1.5, defaultWaveformSettings.brightness)
+      };
+    }
+
+    function clampNumber(value, min, max, fallback) {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric)) return fallback;
+      return Math.max(min, Math.min(max, numeric));
+    }
+
+    function applyLayout() {
+      state.layout = normalizeLayout(state.layout);
+      els.grid.className = 'layout-' + state.layout;
+      els.layoutSelect.value = state.layout;
+    }
+
+    function normalizeLayout(layout) {
+      return layouts.has(layout) ? layout : 'auto';
+    }
+
+    function firstNumber(...values) {
+      for (const value of values) {
+        if (value === null || value === undefined || value === '') continue;
+        const numeric = Number(value);
+        if (Number.isFinite(numeric)) return numeric;
+      }
+      return null;
+    }
+
+  </script>
+</body>
+</html>
