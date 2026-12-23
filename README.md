@@ -12,7 +12,7 @@ timecode-oriented VJ workflows on PRO DJ LINK networks.
 > AlphaTheta Corporation, Pioneer Corporation/Pioneer DJ, TC Supply or
 > Resolume B.V.
 
-## 2.0.0-rc.1 · Local release candidate
+## 2.0.0-rc.1 · Pre-release
 
 **Start with Passive Listening (被动监听).** This build defaults to receiving
 PRO DJ LINK traffic without announcing a virtual player or querying a player's
@@ -23,20 +23,19 @@ database reads. The cause remains unconfirmed. This candidate still needs
 testing with the affected hardware and firmware. Keep Full Monitoring off
 production networks until you have checked your exact setup away from a show.
 
-### Which build has the changes?
+### [Download 2.0 RC1](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v2.0.0-rc.1)
 
-Run or build 2.0.0-rc.1 from this local source tree.
-**The older [v1.4.4 preview downloads](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4)
-do not include the new safeguards.** Check the version in About before testing.
+| Platform | Packages |
+| --- | --- |
+| macOS · Apple Silicon (arm64) | [DMG](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.dmg) · [ZIP](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.zip) |
+| Windows · x64 | [Installer](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-setup.exe) · [Portable](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-portable.exe) |
 
-| Older v1.4.4 downloads | Package | Architecture |
-| --- | --- | --- |
-| macOS | DMG or ZIP | Apple Silicon (`arm64`) |
-| Windows | NSIS installer or portable EXE | x64 |
+Verify the [SHA-256 checksums](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/SHA256SUMS.txt) before opening a download. The Mac
+app is ad hoc signed and has no Developer ID signature or notarization.
+The Windows builds are unsigned. Gatekeeper or SmartScreen may show a warning.
 
-These older packages are unsigned. Gatekeeper or SmartScreen may show an
-unidentified-publisher warning. Verify the files against the release's
-`SHA256SUMS.txt`. That release excludes Intel Mac and Windows ARM64 packages.
+Check the version in About before testing. The older v1.4.4 preview lacks
+these safeguards.
 
 ## Quick start with DJ equipment
 

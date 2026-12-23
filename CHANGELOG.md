@@ -6,7 +6,7 @@ Versioning where practical.
 
 ## [Unreleased]
 
-### 2.0.0-rc.1 · Local release candidate
+## [2.0.0-rc.1] - 2026-12-23
 
 These changes address potential sources of player load after reports of freezes.
 The root cause and hardware behavior remain unverified. The earlier v1.4.4
@@ -65,5 +65,6 @@ downloads do not include these changes.
 - Persistent waveform diagnostics are privacy-reduced before being written to
   disk.
 
-[Unreleased]: https://github.com/PROcrush/pro-dj-link-monitor/compare/v1.4.4...HEAD
+[Unreleased]: https://github.com/PROcrush/pro-dj-link-monitor/compare/v2.0.0-rc.1...HEAD
+[2.0.0-rc.1]: https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v2.0.0-rc.1
 [1.4.4]: https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4

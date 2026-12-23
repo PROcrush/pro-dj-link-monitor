@@ -11,7 +11,7 @@
 > Corporation/Pioneer DJ、TC Supply 或 Resolume B.V. 无隶属、认可、赞助、
 > 授权或认证关系。
 
-## 2.0.0-rc.1 · 本地候选版
+## 2.0.0-rc.1 · 预发布版
 
 **首次连接设备请使用默认的「被动监听」。** 打开应用后需要手动点「开始监听」。
 被动监听只接收已有的 PRO DJ LINK 数据，不声明虚拟播放器，也不访问碟机曲库。
@@ -19,20 +19,17 @@
 针对用户反馈的碟机卡死现象，本版调整了设备发现与曲库读取方式。故障原因尚未确认，
 仍需在受影响的机型和固件上验证。请先在非演出环境用实际设备测试完整监看。
 
-### 版本与下载
+### [下载 2.0 RC1](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v2.0.0-rc.1)
 
-请从这份本地源码运行或构建 2.0.0-rc.1，测试前在「关于」中核对版本。
-**旧版 [v1.4.4 预发布安装包](https://github.com/PROcrush/pro-dj-link-monitor/releases/tag/v1.4.4)
-不包含本次保护措施。**
+| 平台 | 安装包 |
+| --- | --- |
+| macOS · Apple Silicon（arm64） | [DMG](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.dmg) · [ZIP](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-mac-arm64.zip) |
+| Windows · x64 | [安装版](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-setup.exe) · [便携版](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/PRO-DJ-LINK-Monitor-2.0.0-rc.1-win-x64-portable.exe) |
 
-| v1.4.4 旧版下载 | 安装包 | 架构 |
-| --- | --- | --- |
-| macOS | DMG 或 ZIP | Apple Silicon（`arm64`） |
-| Windows | NSIS 安装版或便携版 EXE | x64 |
+打开前请核对 [SHA-256 校验值](https://github.com/PROcrush/pro-dj-link-monitor/releases/download/v2.0.0-rc.1/SHA256SUMS.txt)。Mac 应用采用本地临时签名，未经 Developer ID 签名或公证。
+Windows 安装包未签名。Gatekeeper 或 SmartScreen 可能显示警告。
 
-这些旧安装包未签名。macOS Gatekeeper 或 Windows SmartScreen 可能提示开发者或发布者
-未知。打开前请使用该版本的 `SHA256SUMS.txt` 核对文件。该版未提供 Intel Mac 和
-Windows ARM64 安装包。
+测试前请在「关于」中核对版本。旧版 v1.4.4 不包含本次保护措施。
 
 ## 连接设备与快速开始
 
