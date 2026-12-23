@@ -18,13 +18,13 @@ function viewer() {
     };
   }
   const context = {
-    document: {querySelectorAll: () => Object.values(controls)},
-    window: {addEventListener() {}},
+    performance,
+    document: {addEventListener() {}, querySelectorAll: () => Object.values(controls)},
+    window: {addEventListener() {}, requestAnimationFrame: () => 1},
     location: {protocol: 'http:', host: 'localhost'},
     WebSocket: class {
       addEventListener(event, handler) { socket[event] = handler; }
     },
-    requestAnimationFrame: () => 1,
     clearTimeout() {},
     setTimeout() {},
     async fetch(url, options) {
@@ -62,7 +62,7 @@ test('Web viewer keeps display changes local and only refreshes a connected, rea
   await first;
   assert.deepEqual(requests, [['POST', '/refresh']]);
 
-  for (const linkStatus of [null, {mode: 'passive', ready: true}, {mode: 'full', ready: false}]) {
+  for (const linkStatus of [null, {mode: 'passive', ready: true}, {mode: 'full', ready: false}, {mode: 'full', ready: true, refreshAllowed: false}]) {
     receive({...full, linkStatus});
     assert.equal(canRefresh(), false);
     await controls.refreshButton.click();

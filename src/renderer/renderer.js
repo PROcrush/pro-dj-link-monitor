@@ -8,9 +8,6 @@ const WAVEFORM_MODES = new Set(['auto', 'three-band', 'rgb', 'blue']);
 const WAVEFORM_VIEW_MODES = new Set(['overview', 'follow']);
 const ARENA_PIONEER_MODES = new Set(['off']);
 const LTC_SOURCE_MODES = new Set(['auto', 'deck-1', 'deck-2', 'deck-3', 'deck-4']);
-const MAX_WAVEFORM_IMAGE_CACHE = 24;
-const RENDER_INTERVAL_MS = 250;
-const FOLLOW_WAVEFORM_WINDOW_MS = 60000;
 const ARENA_DETECT_INTERVAL_MS = 5000;
 const DEFAULT_WAVEFORM_SETTINGS = Object.freeze({
   mode: 'auto',
@@ -32,13 +29,10 @@ const state = {
   layout: normalizeDeckLayout(window.localStorage.getItem(LAYOUT_STORAGE_KEY)),
   waveformSettings: readWaveformSettings()
 };
-const waveformImageCache = new Map();
 const waveformIssueLog = new Map();
-let pendingRenderState = null;
-let renderTimer = null;
-let lastRenderAt = 0;
-let waveformFrame = 0;
-let renderedDeckMarkupKey = '';
+const displayFrames = LinkDisplayFrames.create({prepare: prepareDeckFrames, onError: reportWaveformDrawFailure});
+let renderedDeckKeys = [];
+let visibleDecks = [];
 let arenaDetectTimer = null;
 let startMonitorPromise = null;
 let refreshing = false;
@@ -133,8 +127,7 @@ async function init() {
   void detectVirtualAudio();
 
   window.prolink.onState((nextState) => {
-    state.monitor = mergeMonitorState(state.monitor, nextState);
-    queueRender(state.monitor);
+    render(mergeMonitorState(state.monitor, nextState));
   });
 
   els.interfaceSelect.addEventListener('change', () => {
@@ -149,7 +142,7 @@ async function init() {
     window.localStorage.setItem(LAYOUT_STORAGE_KEY, state.layout);
     render(state.monitor);
   });
-  window.addEventListener('resize', () => queueRender(state.monitor));
+  window.addEventListener('resize', () => displayFrames.invalidate(state.monitor));
 
   els.advancedNavButton.addEventListener('click', () => setActiveView('advanced'));
   els.healthNavButton.addEventListener('click', () => setActiveView('health'));
@@ -293,7 +286,7 @@ function supportsFullMode(selected) {
 
 function canRefresh() {
   const monitor = state.monitor;
-  return monitor?.running && monitor.linkStatus?.mode === 'full' && monitor.linkStatus.ready;
+  return monitor?.running && monitor.linkStatus?.mode === 'full' && monitor.linkStatus.ready && monitor.linkStatus.refreshAllowed !== false;
 }
 
 function isPassiveListening() {
@@ -327,6 +320,8 @@ function renderLinkControls() {
   els.appShell.classList.toggle('is-running', running);
   els.refreshInterfaces.disabled = running || starting;
   els.forceRefreshButton.disabled = refreshing || !canRefresh();
+  els.forceRefreshButton.title = link?.refreshAllowed === false ? '共享介质保护中，已暂停刷新' :
+    '刷新可用曲库，跳过保护中的设备';
   els.waveformModeSelect.disabled = starting;
   setSetupControlsDisabled(running || starting);
 }
@@ -476,12 +471,13 @@ async function refreshInterfaces() {
 function renderHealth(monitor) {
   const h = monitor.linkHealth || {};
   const devices = h.devices || [];
+  const protecting = Boolean(monitor.linkStatus?.protectedSources?.length);
   const online = devices.filter(d => d.online).length;
   const rate = monitor.running ? h.packetsPerSecond || 0 : 0;
   const status = monitor.running ? monitor.linkStatus?.message || '监听中' : '尚未启动监听';
   els.footerStatus.textContent = status;
   els.footerStatus.title = status;
-  els.footerStatus.classList.toggle('attention', Boolean(monitor.running && (!monitor.linkStatus?.ready || h.paused)));
+  els.footerStatus.classList.toggle('attention', Boolean(monitor.running && (!monitor.linkStatus?.ready || h.paused || protecting)));
   els.webAddressText.hidden = !monitor.running;
   const metrics = [['在线设备', online], ['接收', rate + ' 包/s'], ['读取中', h.active || 0], ['排队', h.queued || 0], ['失败', h.failures || 0]];
   els.counters.innerHTML = metrics.map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join('');
@@ -490,9 +486,9 @@ function renderHealth(monitor) {
     ['累计收包', h.received || 0], ['曲库请求', h.reads || 0], ['读取成功', h.successes || 0],
     ['读取失败', h.failures || 0], ['上次耗时', h.lastReadMs == null ? '—' : h.lastReadMs + ' ms'],
     ['曲库状态', !monitor.running ? '未启动' : monitor.linkStatus?.mode !== 'full' ? '被动监听' :
-       h.paused ? '部分暂停' : h.active ? '读取中' : h.queued ? '排队中' : monitor.linkStatus.ready ? '就绪' : '等待连接']
+       protecting ? '共享保护' : h.paused ? '部分暂停' : h.active ? '读取中' : h.queued ? '排队中' : monitor.linkStatus.ready ? '就绪' : '等待连接']
   ];
-  els.healthMetrics.innerHTML = rows.map(([label, value]) => `<div class="${label === '曲库状态' && h.paused ? 'warn' : ''}"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  els.healthMetrics.innerHTML = rows.map(([label, value]) => `<div class="${label === '曲库状态' && (h.paused || protecting) ? 'warn' : ''}"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
   els.deviceList.innerHTML = devices.map(d => `<div class="device">
     <b>${escapeHtml(d.id)}</b><strong>${escapeHtml(d.name)}</strong>
     <span>${d.ageMs == null ? '—' : d.ageMs < 1000 ? '刚刚' : Math.floor(d.ageMs / 1000) + ' 秒前'}</span>
@@ -527,7 +523,6 @@ function renderInterfaceMeta() {
 }
 
 function render(nextState) {
-  pendingRenderState = null;
   state.monitor = nextState || state.monitor || {};
   const monitor = state.monitor;
 
@@ -551,18 +546,37 @@ function render(nextState) {
   els.listening.hidden = !waiting;
   els.deckGrid.classList.toggle('focused', Boolean(state.focus));
   renderMasterWatch(deckCards);
-  const markupKey = deckCards.map(deckMarkupKey).join('||');
-  if (markupKey !== renderedDeckMarkupKey) {
-    els.deckGrid.innerHTML = deckCards.map((deck, index) => renderDeckCard(deck, index)).join('');
-    renderedDeckMarkupKey = markupKey;
+  const keys = deckCards.map(deckMarkupKey);
+  if (!renderedDeckKeys.length) {
+    els.deckGrid.innerHTML = deckCards.map(renderDeckCard).join('');
+  } else {
+    keys.forEach((key, index) => {
+      if (key === renderedDeckKeys[index]) return;
+      const card = els.deckGrid.children[index];
+      card.outerHTML = renderDeckCard(deckCards[index], index);
+    });
   }
+  renderedDeckKeys = keys;
   updateDeckLiveFields(deckCards);
-  if (waveformFrame) window.cancelAnimationFrame(waveformFrame);
-  if (els.deckGrid.hidden || state.view !== 'monitor') return;
-  waveformFrame = window.requestAnimationFrame(() => {
-    waveformFrame = 0;
-    deckCards.forEach((deck, index) => drawWaveform(document.querySelector(`#waveformCanvas${index}`), deck, state.waveformSettings));
-  });
+  visibleDecks = deckCards;
+  displayFrames.invalidate(monitor);
+}
+
+// Bind DOM nodes once per snapshot or view change. Animation frames only
+// touch the visible clocks, progress bars and playheads.
+function prepareDeckFrames() {
+  if (state.view !== 'monitor' || els.deckGrid.hidden) return [];
+  const targets = [];
+  for (const [index, deck] of visibleDecks.entries()) {
+    const card = els.deckGrid.children[index];
+    if (card.hidden || deck.stateClass === 'offline') continue;
+    const times = card.querySelectorAll('.time-grid strong');
+    targets.push({
+      deck, settings: state.waveformSettings, canvas: card.querySelector('canvas'),
+      bar: card.querySelector('.progress'), elapsed: times[0], remaining: times[1]
+    });
+  }
+  return targets;
 }
 
 function renderMasterWatch(deckCards) {
@@ -865,21 +879,6 @@ function mergeDeckHeavyData(previousDeck, nextDeck, sameHeavyRevision) {
   return merged;
 }
 
-function queueRender(nextState) {
-  pendingRenderState = nextState;
-  if (renderTimer) return;
-
-  const elapsedMs = Date.now() - lastRenderAt;
-  const delayMs = Math.max(0, RENDER_INTERVAL_MS - elapsedMs);
-  renderTimer = window.setTimeout(() => {
-    renderTimer = null;
-    const stateToRender = pendingRenderState;
-    pendingRenderState = null;
-    lastRenderAt = Date.now();
-    render(stateToRender);
-  }, delayMs);
-}
-
 function deckMarkupKey(deck) {
   return [
     deck.id,
@@ -895,17 +894,9 @@ function deckMarkupKey(deck) {
     deck.isMaster ? 1 : 0,
     deck.isOnAir ? 1 : 0,
     deck.isSync ? 1 : 0,
-    deck.waveform?.trackId || '',
-    deck.waveform?.dbKey || '',
-    deck.waveform?.kind || '',
-    deck.waveform?.style || '',
-    deck.waveform?.pointCount || '',
-    deck.cueList?.cueCount || '',
-    deck.cueList?.hotCueCount || '',
-    deck.cueList?.loopCount || '',
-    deck.beatGrid?.beatCount || '',
-    state.waveformSettings.mode,
-    state.waveformSettings.viewMode,
+    Boolean(deck.waveform?.points?.length),
+    deck.readDeferred,
+    isPassiveListening(),
     readLtcSourceMode()
   ].join('|');
 }
@@ -917,25 +908,21 @@ function updateDeckLiveFields(deckCards) {
     if (!card) return;
 
     const bpm = deck.bpm !== null ? Number(deck.bpm).toFixed(2) : '--.--';
-    const elapsed = deck.elapsedMs !== null ? formatDuration(deck.elapsedMs) : '--:--.---';
-    const remaining = deck.remainingMs !== null ? `-${formatDuration(deck.remainingMs)}` : '--:--.---';
-    const total = deck.totalMs !== null ? formatDuration(deck.totalMs) : '--:--.---';
+    const total = LinkDisplayFrames.duration(deck.totalMs);
     const beat = deck.beatInMeasure >= 1 && deck.beatInMeasure <= 4 ? deck.beatInMeasure : '—';
 
     const bpmValue = card.querySelector('.bpm-block strong');
     if (bpmValue && bpmValue.textContent !== bpm) bpmValue.textContent = bpm;
 
     const timeValues = card.querySelectorAll('.time-grid strong');
-    if (timeValues[0] && timeValues[0].textContent !== elapsed) timeValues[0].textContent = elapsed;
-    if (timeValues[1] && timeValues[1].textContent !== remaining) timeValues[1].textContent = remaining;
+    if (deck.stateClass === 'offline') {
+      timeValues[0].textContent = timeValues[1].textContent = '--:--.---';
+    }
     if (timeValues[2] && timeValues[2].textContent !== total) timeValues[2].textContent = total;
 
     card.querySelectorAll('.beats i').forEach((tick, i) => tick.classList.toggle('current', i + 1 === beat));
     const pitch = card.querySelector('.pitch');
     pitch.textContent = deck.pitch == null ? '—' : (deck.pitch > 0 ? '+' : '') + deck.pitch.toFixed(2) + '%';
-    const bar = card.querySelector('.progress');
-    bar.style.transform = 'scaleX(' + clampRatio(deck.progress || 0) + ')';
-
     const miniStats = card.querySelectorAll('.mini-stats span');
     const {cueLabel, beatGridLabel, waveformLabel} = deckDataLabels(deck);
     const labels = [`拍位 ${beat}`, cueLabel, beatGridLabel, waveformLabel];
@@ -1039,12 +1026,13 @@ function buildDeckCards(monitor) {
 }
 
 function normalizeVjDeck(deck) {
-  const stateClass = deck.playing ? 'playing' : deck.connected ? 'standby' : 'offline';
+  const stateClass = !deck.connected ? 'offline' : deck.playing ? 'playing' : 'standby';
   const waveforms = Array.isArray(deck.waveforms) ? deck.waveforms : [];
   const waveform = chooseWaveform(waveforms, state.waveformSettings.mode) || deck.waveform || null;
   return {
     id: deck.id,
     trackKey: deck.trackKey || null,
+    readDeferred: deck.readDeferred,
     key: deck.key || '',
     progress: deck.progress,
     deviceName: deck.name || `Deck ${deck.id}`,
@@ -1135,6 +1123,8 @@ function renderDeckCard(deck, index) {
   const mode = readLtcSourceMode();
   const pinned = mode === `deck-${id}`;
   const auto = mode === 'auto' && deck.stateClass === 'playing' && (deck.isMaster || deck.isOnAir);
+  const noWave = offline ? '未连接' : isPassiveListening() ? '被动监听 · 未读取波形' :
+    deck.readDeferred ? '共享介质保护中 · 暂缓读取波形' : '等待波形数据';
   const focusLabel = focused ? '还原布局 (Esc)' : `聚焦 Deck ${id} (${id})`;
   return `
     <article data-deck="${id}" class="deck-card state-${deck.stateClass} ${deck.isMaster ? 'master' : ''}" ${state.focus && !focused ? 'hidden' : ''}>
@@ -1166,7 +1156,9 @@ function renderDeckCard(deck, index) {
         <div><span>总时长</span><strong></strong></div>
       </div>
       <div class="wave-wrap">
-        <canvas id="waveformCanvas${index}" class="waveform-canvas" aria-label="Deck ${id} 波形"></canvas>
+        ${!offline && deck.waveform?.points?.length
+          ? `<canvas id="waveformCanvas${index}" class="waveform-canvas" aria-label="Deck ${id} 波形"></canvas>`
+          : `<span class="waveform-placeholder">${noWave}</span>`}
         <div class="progress"></div>
       </div>
       <div class="deck-footer">
@@ -1219,85 +1211,6 @@ function waveformScore(waveform, mode) {
   return exactBonus + base + kindBonus;
 }
 
-function drawWaveform(canvas, deck, settings = DEFAULT_WAVEFORM_SETTINGS) {
-  if (!canvas || !canvas.clientWidth) return;
-  const waveform = deck?.waveform || null;
-  const waveformSettings = normalizeWaveformSettings(settings);
-  const {context, width, height} = prepareWaveformCanvas(canvas);
-  context.clearRect(0, 0, width, height);
-  context.fillStyle = '#0d1014';
-  context.fillRect(0, 0, width, height);
-
-  if (!waveform || !Array.isArray(waveform.points) || !waveform.points.length) {
-    context.save();
-    context.fillStyle = '#273039';
-    for (let x = 0; x < width; x += 16) context.fillRect(x, Math.floor(height / 2), 7, 1);
-    const label = deck.stateClass === 'offline' ? '未连接' : isPassiveListening() ? '被动监听 · 未读取波形' : '等待波形数据';
-    context.font = '12px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.fillStyle = '#0d1014';
-    context.fillRect(width / 2 - 84, 0, 168, height);
-    context.fillStyle = '#89949e';
-    context.fillText(label, width / 2, height / 2 + 4);
-    context.restore();
-    return;
-  }
-
-  try {
-    const waveformImage = getNaturalWaveformImage(waveform, waveformSettings);
-    const viewport = getWaveformViewport(width, deck, waveform, waveformSettings);
-    drawWaveformBackgroundAnnotations(context, width, height, deck, viewport);
-    context.imageSmoothingEnabled = false;
-    context.drawImage(waveformImage, viewport.imageX, 0, viewport.imageWidth, height);
-    drawWaveformForegroundAnnotations(context, width, height, deck, viewport);
-
-    if (waveform.playheadRatio !== null && waveform.playheadRatio !== undefined) {
-      drawPlayheadLine(context, viewport.playheadX, height);
-    }
-  } catch (error) {
-    console.warn('Waveform draw failed', error);
-    reportWaveformDrawFailure(deck, waveform, error);
-    context.fillStyle = 'rgba(170,184,180,0.72)';
-    context.font = '18px system-ui, sans-serif';
-    context.fillText('波形绘制等待下一帧', 18, 34);
-  }
-}
-
-function getWaveformViewport(width, deck, waveform, settings) {
-  const progress = waveform?.playheadRatio !== null && waveform?.playheadRatio !== undefined ? clampRatio(waveform.playheadRatio) : null;
-  if (settings.viewMode !== 'follow' || progress === null) {
-    return {
-      imageX: 0,
-      imageWidth: width,
-      playheadX: progress === null ? null : Math.round(width * progress)
-    };
-  }
-
-  const totalMs = firstNumber(deck?.totalMs, waveform?.totalTimeMs);
-  const visibleRatio = totalMs && totalMs > 0 ? clampNumber(FOLLOW_WAVEFORM_WINDOW_MS / totalMs, 0.12, 1, 0.25) : 0.25;
-  const imageWidth = Math.max(width, Math.round(width / visibleRatio));
-  const playheadX = Math.round(width * 0.5);
-  return {
-    imageX: Math.round(playheadX - imageWidth * progress),
-    imageWidth,
-    playheadX
-  };
-}
-
-function drawPlayheadLine(context, x, height) {
-  if (x === null || x === undefined) return;
-  context.save();
-  context.strokeStyle = '#ffffff';
-  context.lineWidth = 2;
-  context.shadowColor = 'rgba(255,255,255,0.72)';
-  context.shadowBlur = 6;
-  context.beginPath();
-  context.moveTo(x, 8);
-  context.lineTo(x, height - 8);
-  context.stroke();
-  context.restore();
-}
-
 function reportWaveformDrawFailure(deck, waveform, error) {
   if (!window.prolink?.reportWaveformIssue) return;
   const key = [
@@ -1328,235 +1241,6 @@ function reportWaveformDrawFailure(deck, waveform, error) {
   });
 }
 
-function drawWaveformBackgroundAnnotations(context, width, height, deck, viewport) {
-  const totalMs = firstNumber(deck?.totalMs, deck?.waveform?.totalTimeMs);
-  if (!totalMs || totalMs <= 0) return;
-  drawLoopRegions(context, width, height, deck?.cueList, totalMs, viewport);
-}
-
-function drawWaveformForegroundAnnotations(context, width, height, deck, viewport) {
-  const totalMs = firstNumber(deck?.totalMs, deck?.waveform?.totalTimeMs);
-  if (!totalMs || totalMs <= 0) return;
-  drawBeatGridMarkers(context, width, height, deck?.beatGrid, totalMs, viewport);
-  drawCueMarkers(context, width, height, deck?.cueList, totalMs, viewport);
-}
-
-function drawLoopRegions(context, width, height, cueList, totalMs, viewport) {
-  const cues = cueList?.cues || [];
-  for (const cue of cues) {
-    if (!cue.isLoop || cue.loopMs === null || cue.loopMs === undefined) continue;
-    const x = timeToWaveformX(cue.positionMs, totalMs, width, viewport);
-    const loopEndX = timeToWaveformX(cue.loopMs, totalMs, width, viewport);
-    const left = Math.max(0, Math.min(x, loopEndX));
-    const right = Math.min(width, Math.max(x, loopEndX));
-    if (right <= left) continue;
-    const color = normalizeHexColor(cue.color) || '#e5b552';
-    context.fillStyle = hexToRgba(color, cue.hotCueNumber ? 0.22 : 0.16);
-    context.fillRect(left, 0, Math.max(1, right - left), height);
-    context.strokeStyle = hexToRgba(color, 0.68);
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(left + 0.5, 0);
-    context.lineTo(left + 0.5, height);
-    context.moveTo(right - 0.5, 0);
-    context.lineTo(right - 0.5, height);
-    context.stroke();
-  }
-}
-
-function drawBeatGridMarkers(context, width, height, beatGrid, totalMs, viewport) {
-  const beats = beatGrid?.beats || [];
-  if (!beats.length) return;
-  const dense = beats.length > 360;
-  context.save();
-  context.lineWidth = 1;
-  for (const beat of beats) {
-    const timeMs = Number(beat?.[0]);
-    const beatWithinBar = Number(beat?.[1] || 0);
-    if (!Number.isFinite(timeMs)) continue;
-    if (dense && beatWithinBar !== 1) continue;
-    const x = timeToWaveformX(timeMs, totalMs, width, viewport);
-    if (x < 0 || x > width) continue;
-    const downbeat = beatWithinBar === 1;
-    context.globalAlpha = downbeat ? 0.95 : 0.52;
-    context.strokeStyle = downbeat ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.22)';
-    context.beginPath();
-    context.moveTo(x, downbeat ? height - 34 : height - 15);
-    context.lineTo(x, height - 2);
-    context.stroke();
-  }
-  context.restore();
-}
-
-function drawCueMarkers(context, width, height, cueList, totalMs, viewport) {
-  const cues = cueList?.cues || [];
-  context.save();
-  context.font = '11px system-ui, sans-serif';
-  context.textBaseline = 'top';
-  for (const cue of cues) {
-    const timeMs = Number(cue.positionMs);
-    if (!Number.isFinite(timeMs)) continue;
-    const x = timeToWaveformX(timeMs, totalMs, width, viewport);
-    if (x < 0 || x > width) continue;
-    const color = normalizeHexColor(cue.color) || (cue.isLoop ? '#e5b552' : '#55d682');
-    if (cue.hotCueNumber) drawHotCueMarker(context, x, width, height, color, cue.label, cue.isLoop);
-    else drawMemoryCueMarker(context, x, width, height, color, cue.isLoop);
-  }
-  context.restore();
-}
-
-function timeToWaveformX(timeMs, totalMs, width, viewport) {
-  const ratio = totalMs ? clampRatio(Number(timeMs || 0) / totalMs) : 0;
-  if (!viewport) return Math.round(ratio * width);
-  return Math.round(viewport.imageX + ratio * viewport.imageWidth);
-}
-
-function drawHotCueMarker(context, x, width, height, color, label, isLoop) {
-  const safeLabel = String(label || '').slice(0, 2) || 'H';
-  const badgeText = isLoop ? `${safeLabel} LOOP` : safeLabel;
-  context.save();
-  context.shadowColor = hexToRgba(color, 0.75);
-  context.shadowBlur = 8;
-  context.strokeStyle = color;
-  context.lineWidth = 3;
-  context.beginPath();
-  context.moveTo(x + 0.5, 0);
-  context.lineTo(x + 0.5, height);
-  context.stroke();
-  context.shadowBlur = 0;
-  context.font = '700 11px system-ui, sans-serif';
-  const badgeWidth = Math.max(isLoop ? 42 : 24, Math.ceil(context.measureText(badgeText).width) + 12);
-  const badgeHeight = 18;
-  const badgeX = Math.max(3, Math.min(width - badgeWidth - 3, x - Math.round(badgeWidth / 2)));
-  context.fillStyle = color;
-  context.fillRect(badgeX, 4, badgeWidth, badgeHeight);
-  context.beginPath();
-  context.moveTo(x, 4 + badgeHeight + 7);
-  context.lineTo(x - 6, 4 + badgeHeight);
-  context.lineTo(x + 6, 4 + badgeHeight);
-  context.closePath();
-  context.fill();
-  context.fillStyle = readableTextColor(color);
-  context.textAlign = 'center';
-  context.fillText(badgeText, badgeX + badgeWidth / 2, 7);
-  context.restore();
-}
-
-function drawMemoryCueMarker(context, x, width, height, color, isLoop) {
-  context.save();
-  context.strokeStyle = color;
-  context.fillStyle = color;
-  context.lineWidth = 2;
-  context.beginPath();
-  context.moveTo(x + 0.5, 0);
-  context.lineTo(x + 0.5, height);
-  context.stroke();
-  context.beginPath();
-  context.moveTo(x, 0);
-  context.lineTo(x - 6, 11);
-  context.lineTo(x + 6, 11);
-  context.closePath();
-  context.fill();
-  const label = isLoop ? 'Loop' : 'Cue';
-  context.font = '700 10px system-ui, sans-serif';
-  context.fillText(label, Math.min(width - 30, Math.max(4, x + 7)), 8);
-  context.restore();
-}
-
-function prepareWaveformCanvas(canvas) {
-  const ratio = Math.max(1, window.devicePixelRatio || 1);
-  const rect = canvas.getBoundingClientRect();
-  const width = Math.max(1, Math.round(rect.width || canvas.width || 1));
-  const height = Math.max(1, Math.round(rect.height || canvas.height || 1));
-  const pixelWidth = Math.max(1, Math.round(width * ratio));
-  const pixelHeight = Math.max(1, Math.round(height * ratio));
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  const context = canvas.getContext('2d');
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  return {context, width, height};
-}
-
-function getNaturalWaveformImage(waveform, settings) {
-  const key = waveformImageCacheKey(waveform, settings);
-  const cached = waveformImageCache.get(key);
-  if (cached) {
-    waveformImageCache.delete(key);
-    waveformImageCache.set(key, cached);
-    return cached;
-  }
-  const image = createNaturalWaveformImage(waveform, settings);
-  waveformImageCache.set(key, image);
-  while (waveformImageCache.size > MAX_WAVEFORM_IMAGE_CACHE) {
-    waveformImageCache.delete(waveformImageCache.keys().next().value);
-  }
-  return image;
-}
-
-function waveformImageCacheKey(waveform, settings) {
-  return [
-    waveform.layerId || '',
-    waveform.trackId || '',
-    waveform.dbKey || '',
-    waveform.lastSeen || '',
-    waveform.kind || '',
-    waveform.style || '',
-    waveform.pointCount || waveform.points?.length || 0,
-    waveform.originalPointCount || '',
-    waveform.totalTimeMs || '',
-    Math.round((settings.heightScale || 1) * 100),
-    Math.round((settings.brightness || 1) * 100)
-  ].join('|');
-}
-
-function createNaturalWaveformImage(waveform, settings) {
-  const points = waveform.points || [];
-  const naturalWidth = Math.max(1, points.length);
-  const naturalHeight = maxNaturalWaveformHeight(points, waveform.style);
-  const image = document.createElement('canvas');
-  image.width = naturalWidth;
-  image.height = naturalHeight;
-  const context = image.getContext('2d');
-  context.clearRect(0, 0, naturalWidth, naturalHeight);
-
-  for (let segment = 0; segment < points.length; segment += 1) {
-    const point = points[segment] || [];
-    if (waveform.style === 'rgb' && point.length >= 8) {
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[0], rgbColor(point[1], point[2], point[3], settings.brightness), settings.heightScale);
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[4], rgbColor(point[5], point[6], point[7], settings.brightness), settings.heightScale);
-    } else if (waveform.style === 'three-band' && point.length >= 3) {
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[2], rgbColor(255, 255, 255, settings.brightness), settings.heightScale);
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[1], rgbColor(242, 170, 60, settings.brightness), settings.heightScale);
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[0], rgbColor(32, 83, 217, settings.brightness), settings.heightScale);
-    } else {
-      drawNaturalWaveformBar(context, segment, naturalHeight, point[0], pointColor(point, waveform.style, settings.brightness), settings.heightScale);
-    }
-  }
-
-  return image;
-}
-
-function maxNaturalWaveformHeight(points, style) {
-  let max = 1;
-  for (const point of points) {
-    if (style === 'three-band') max = Math.max(max, Number(point?.[0] || 0), Number(point?.[1] || 0), Number(point?.[2] || 0));
-    else max = Math.max(max, Number(point?.[0] || 0));
-  }
-  return Math.max(1, Math.ceil(max));
-}
-
-function drawNaturalWaveformBar(context, x, naturalHeight, level, color, heightScale = 1) {
-  const barHeight = Math.max(1, Math.min(naturalHeight, Math.round(Number(level || 0) * heightScale)));
-  context.fillStyle = color;
-  context.fillRect(x, naturalHeight - barHeight, 1, barHeight);
-}
-
-function clampRatio(ratio) {
-  return Math.max(0, Math.min(1, Number(ratio || 0)));
-}
-
 function waveformStyleLabel(waveform) {
   if (waveform?.style === 'three-band') return '3Band';
   if (waveform?.style === 'rgb') return 'RGB';
@@ -1569,51 +1253,6 @@ function waveformPointLabel(waveform) {
   const originalPointCount = Number(waveform?.originalPointCount || 0);
   if (originalPointCount && originalPointCount !== pointCount) return `${pointCount}/${originalPointCount}点`;
   return `${pointCount}点`;
-}
-
-function pointColor(point, style, brightness = 1) {
-  if (style === 'rgb' && point.length >= 4) {
-    const [, red, green, blue] = point;
-    return rgbColor(red, green, blue, brightness);
-  }
-  const [, color] = point;
-  return rgbColor(color, color, 255, brightness);
-}
-
-function rgbColor(red, green, blue, brightness = 1) {
-  return `rgb(${clampColor(red, brightness)}, ${clampColor(green, brightness)}, ${clampColor(blue, brightness)})`;
-}
-
-function clampColor(value, brightness = 1) {
-  return Math.max(0, Math.min(255, Math.round(Number(value || 0) * brightness)));
-}
-
-function normalizeHexColor(color) {
-  if (typeof color !== 'string') return null;
-  const trimmed = color.trim();
-  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
-  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
-    return `#${trimmed.slice(1).split('').map((part) => part + part).join('')}`;
-  }
-  return null;
-}
-
-function hexToRgba(color, alpha = 1) {
-  const normalized = normalizeHexColor(color);
-  if (!normalized) return `rgba(85, 214, 130, ${alpha})`;
-  const red = Number.parseInt(normalized.slice(1, 3), 16);
-  const green = Number.parseInt(normalized.slice(3, 5), 16);
-  const blue = Number.parseInt(normalized.slice(5, 7), 16);
-  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
-}
-
-function readableTextColor(color) {
-  const normalized = normalizeHexColor(color);
-  if (!normalized) return '#08110e';
-  const red = Number.parseInt(normalized.slice(1, 3), 16);
-  const green = Number.parseInt(normalized.slice(3, 5), 16);
-  const blue = Number.parseInt(normalized.slice(5, 7), 16);
-  return red * 0.299 + green * 0.587 + blue * 0.114 > 150 ? '#08110e' : '#ffffff';
 }
 
 function deckStateClass({device, rawState, status, layer}) {
@@ -1867,15 +1506,6 @@ function firstNumber(...values) {
 function parseIntInput(input, fallback) {
   const value = Number.parseInt(input.value, 10);
   return Number.isFinite(value) ? value : fallback;
-}
-
-function formatDuration(ms) {
-  const numeric = Number(ms || 0);
-  const totalMs = Math.max(0, Math.round(numeric));
-  const minutes = Math.floor(totalMs / 60000);
-  const seconds = Math.floor((totalMs % 60000) / 1000);
-  const millis = totalMs % 1000;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
 function statusNameZh(value) {

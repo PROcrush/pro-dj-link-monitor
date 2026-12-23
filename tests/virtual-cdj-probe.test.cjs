@@ -80,6 +80,76 @@ test('recognizes supported models conservatively and avoids occupied virtual IDs
   assert.deepEqual(ready, [8]);
 });
 
+test('mixers and software alone never start a claim or shorten the player observation window', t => {
+  const peers = [device(33, 'DJM-A9', 3), device(17, 'rekordbox', 4), device(7, 'beat-link')];
+  const {probe, ready, sent, advance, receive} = setup(t, peers);
+  probe.start();
+  for (let i = 0; i < 12; i++) {
+    for (const peer of peers) receive(peer);
+    advance(1000);
+  }
+  assert.equal(probe.getState().enabled, true);
+  assert.equal(probe.getState().deviceId, null);
+  assert.equal(sent.length, 0);
+  receive(device(1));
+  advance(2999);
+  assert.equal(sent.length, 0);
+  advance(1);
+  assert.equal(sent.length, 1);
+  advance(3600);
+  assert.deepEqual(ready, [8]);
+  assert.equal(sent.length, 13);
+});
+
+test('fresh status evidence can stand in for a missing player announcement alongside a mixer', t => {
+  const mixer = device(33, 'DJM-A9', 3);
+  const {probe, ready, sent, advance, receive, conflicts} = setup(t);
+  probe.start();
+  probe.reserve(1, {player: true});
+  advance(4000);
+  assert.equal(sent.length, 0); // Still require an external announcement.
+  receive(mixer);
+  advance(3000);
+  probe.reserve(1, {player: true});
+  advance(3600);
+  assert.deepEqual(ready, [7]);
+  receive(mixer);
+  advance(7500);
+  assert.match(conflicts[0], /失去所有/);
+  assert.equal(probe.getState().enabled, false);
+  assert.equal(sent.length, 17);
+});
+
+test('no further startup packets after a player disappears during a stalled handshake', t => {
+  const mixer = device(33, 'DJM-A9', 3);
+  const {probe, ready, sent, advance, receive, conflicts} = setup(t, [mixer], () => true);
+  probe.start();
+  probe.reserve(2, {player: true});
+  advance(3000);
+  assert.equal(sent.length, 1);
+  advance(6800);
+  receive(mixer);
+  sent[0].callback(null);
+  advance(300);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(ready, []);
+  assert.match(conflicts[0], /失去所有/);
+});
+
+test('stops keep-alives when the last physical player disappears even if the mixer stays online', t => {
+  const mixer = device(33, 'DJM-A9', 3);
+  const {probe, ready, sent, advance, receive, conflicts} = setup(t, [mixer, device(1)]);
+  probe.start();
+  for (let i = 0; i < 20; i++) {
+    receive(mixer);
+    advance(1000);
+  }
+  assert.deepEqual(ready, [7]);
+  assert.equal(probe.getState().enabled, false);
+  assert.match(conflicts[0], /失去所有/);
+  assert.equal(sent.length, 15);
+});
+
 test('uses only a free standard ID on mixed, older or unknown players and respects simultaneous claims', (t) => {
   const {probe, ready, advance, receive} = setup(t, [device(1), device(4, 'CDJ-2000NXS2')]);
   probe.start();
@@ -176,6 +246,16 @@ test('the first keep-alive must succeed before authorizing database access', (t)
   assert.deepEqual(ready, []);
   assert.equal(conflicts.length, 1);
   assert.equal(sent.length, 13);
+});
+
+test('a delayed first keep-alive callback cannot authorize reads for an expired player', t => {
+  const {probe, advance, sent, ready, conflicts} = setup(t, [device(1)], packet => packet[0x0a] === 6);
+  probe.start();
+  advance(11000);
+  sent[12].callback(null);
+  assert.deepEqual(ready, []);
+  assert.match(conflicts[0], /失去所有/);
+  assert.equal(probe.getState().enabled, false);
 });
 
 test('stops broadcasting after every external device has disappeared', (t) => {

@@ -671,7 +671,7 @@ test('clears stale deck annotations when a deck switches tracks', async () => {
     source: ''
   };
 
-  monitor.statuses.set(1, {...oldStatus, title: 'Old Track', artist: 'Old Artist'});
+  monitor.statuses.set(1, {...oldStatus, title: 'Old Track', artist: 'Old Artist', precisePitchPercent: -10, effectiveBpm: 112});
   monitor.applyDbTrackData(oldStatus, {
     metadata: {title: 'Old Track', artist: 'Old Artist', artworkId: 9},
     cues: {cueCount: 1, hotCueCount: 1, loopCount: 0, cues: [{hotCueNumber: 1, label: 'A', positionMs: 1000, color: '#55d682'}]},
@@ -695,6 +695,8 @@ test('clears stale deck annotations when a deck switches tracks', async () => {
 
   const state = monitor.getState();
   assert.equal(state.statuses[0].trackId, 456);
+  assert.equal(state.statuses[0].precisePitchPercent, undefined);
+  assert.equal(state.statuses[0].effectiveBpm, undefined);
   assert.equal(state.statuses[0].title, undefined);
   assert.equal(state.metadata.length, 0);
   assert.equal(state.cues.length, 0);
@@ -966,4 +968,31 @@ test('closes monitor sockets even when output shutdown reports an audio error', 
   assert.equal(socketClosed, 1);
   assert.equal(monitor.sockets.size, 0);
   assert.equal(monitor.running, false);
+});
+
+test('desktop gets cached waveform detail without changing the LAN point budget or light snapshots', async t => {
+  const monitor = new ProLinkMonitor();
+  t.after(() => monitor.stop());
+  monitor.devices.set(1, {id: 1, name: 'CDJ-3000', ip: '192.0.2.1'});
+  monitor.statuses.set(1, {
+    deviceId: 1, trackId: 123, trackDeviceId: 1, trackSlot: 3, trackType: 1,
+    playbackPositionMs: 1000, totalTimeMs: 4000, lastSeen: new Date().toISOString()
+  });
+  const points = Array.from({length: 6000}, (_, i) => [i % 255, 15, 2]);
+  monitor.waveforms.set('1:big:three-band', {
+    deviceId: 1, trackId: 123, kind: 'big', style: 'three-band', pointCount: points.length, points
+  });
+  let local, remote;
+  monitor.on('state', s => { local = s; });
+  monitor.bridge.broadcastState = s => { remote = s; };
+  monitor.markHeavyChanged();
+  monitor.emitState();
+  assert.equal(local.decks[0].waveform.points, points);
+  assert.equal(remote.decks[0].waveform.points.length, 2200);
+  assert.equal(remote.decks[0].waveform.points, remote.decks[0].waveforms[0].points);
+  assert.equal(remote.decks[0].waveform.playheadRatio, local.decks[0].progress);
+  assert.equal(remote.decks[0].timecode, local.decks[0].timecode);
+  monitor.emitState();
+  assert.equal(local.decks[0].waveforms, undefined);
+  assert.equal(remote.decks[0].waveform, undefined);
 });

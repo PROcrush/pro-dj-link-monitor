@@ -1122,6 +1122,7 @@ test('LAN web monitor refuses manual refresh without an active and ready full mo
     {running: true},
     {running: true, linkStatus: {mode: 'passive', ready: true}},
     {running: true, linkStatus: {mode: 'full', ready: false}},
+    {running: true, linkStatus: {mode: 'full', ready: true, refreshAllowed: false}},
     {running: false, linkStatus: {mode: 'full', ready: true}}
   ]) {
     if (monitor) bridge.broadcastState(monitor);

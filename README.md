@@ -78,23 +78,45 @@ Passive listening applies to PRO DJ LINK. Web, WebSocket, OSC, Arena and LTC
 outputs have separate settings. Timing stays unavailable when no valid source
 exists. The monitor never substitutes `00:00:00:00` for missing time.
 
-### Full Monitoring safeguards
+### Shared media protection in the RC2 source
 
-- After detecting a peer, the monitor observes player numbers for three seconds
+The download links above still point to RC1. The following changes apply to
+2.0.0-rc.2. If playback stutters, stop monitoring and isolate the monitoring
+computer from the DJ network. Leave the player and mixer links in place.
+Investigate outside a live performance.
+
+- When a deck uses another player's USB or SD media over LINK, playback,
+  loading, looping or an on-air indication on a participating deck suspends
+  database reads for the entire source. In-flight reads are cancelled. Refresh,
+  retries and waveform style changes respect the same hold. Other sources
+  remain independent.
+- Previously loaded data stays visible for the same track. Titles, waveforms,
+  beat grids and cues for new tracks can be delayed. After a hold, allow at
+  least three seconds of continuously reported idle status. Missing status alone
+  cannot release a hold. Shared reads wait at least 1.2 seconds to settle, with
+  at least two seconds between sessions.
+- Full Monitoring still sends virtual player startup and keep-alive packets.
+  Use Passive Listening to avoid active player communication. Emergency mode
+  stops the virtual player and all database reads and returns to passive.
+  Diagnostics record protection transitions. The hardware cause and the effect
+  on real playback remain unverified.
+
+### Other Full Monitoring safeguards
+
+- After detecting a player, the monitor observes player numbers for three seconds
   before claiming an unused number. It spaces out startup packets and sends one
   broadcast per step to the selected subnet. Database reads wait for startup
   to finish.
 - A number conflict, insufficient free numbers, too many players, loss of all
-  peers or a failed announcement causes a return to passive listening. The
-  monitor skips database reads for affected decks and sources in emergency mode
-  or with stale data.
+  players or a failed announcement causes a return to passive listening. The
+  monitor skips database reads for decks or sources with stale data.
 - Decks using the same track from the same library share a read. Different
-  tracks on one source run one at a time with a minimum 500 ms gap. The client
+  tracks run one at a time per source, with a 500 ms minimum gap for non-shared sources. The client
   uses one DBServer session for metadata, the first usable waveform, beat grid
   and cues. Automatic waveform selection prefers detailed data. Switching
   styles reuses cached data and requests only the missing style when possible.
-- After consecutive source failures, automatic retries wait 10 and 20 seconds.
-  The third failure pauses that source. Check the equipment, then wait at
+- After consecutive source failures or repeated failures of one loaded track,
+  automatic retries wait 10 and 20 seconds. The third failure pauses that source or track. Check the equipment, then wait at
   least 30 seconds before using **刷新曲库**. Stop, track changes and mode fallback
   cancel reads that are no longer needed.
 
@@ -148,6 +170,13 @@ Deck timing is computed once and shared by the desktop UI, LAN viewer, OSC,
 Arena and LTC outputs. Recent absolute-position packets take priority.
 Beat-grid timing can provide a fallback. Paused decks hold their last valid
 anchor instead of continuing to drift.
+
+RC2 interpolates timers, progress and playheads locally, targeting 60 FPS in
+foreground desktop and web views. Follow mode shows about 20 seconds. Desktop
+uses up to 6,000 cached waveform points. LAN snapshots retain the 2,200-point
+limit. Display frames and view changes never poll a deck or drive OSC, LTC or
+WebSocket output. Interpolation stops on pause or stale timing. Returning to a
+hidden view resumes from the latest valid position.
 
 ### OSC fields
 

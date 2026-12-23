@@ -97,7 +97,7 @@ class VirtualCdjProbe {
       return false;
     }
     this.enabled = true;
-    this.reason = '等待发现 DJ 设备';
+    this.reason = '等待发现播放器';
     for (const device of this.getDevices()) this.observeDevice(device);
     return true;
   }
@@ -157,7 +157,7 @@ class VirtualCdjProbe {
     if (player && id >= 1 && id <= 6) {
       const first = !this.playerEvidence.has(id);
       this.playerEvidence.set(id, Date.now());
-      if (first) this.checkPlayerLimits();
+      if (first) this.observePlayers();
     }
   }
 
@@ -171,7 +171,7 @@ class VirtualCdjProbe {
     }
   }
 
-  checkPlayerLimits() {
+  checkPlayers() {
     // A recently seen deck still counts when its announcement was missed.
     // Only a model announcement is evidence that the lower limit applies.
     this.expireDevices();
@@ -182,6 +182,13 @@ class VirtualCdjProbe {
     const limit = legacy ? 3 : 5;
     if (count > limit) return this.withdraw(`实体播放器超过 ${limit} 台，已转为只监听`);
     if (legacy && this.deviceId > 4) return this.withdraw('发现需要 1–4 号的播放器，已转为只监听');
+    // Still require an external announcement. A mixer or software peer alone
+    // cannot start or sustain the virtual player on an otherwise idle link.
+    if (!this.devices.size || !count) {
+      if (this.deviceId) this.withdraw('已失去所有播放器，已转为只监听');
+      return null;
+    }
+    return {legacy};
   }
 
   observeDevice(device) {
@@ -193,9 +200,11 @@ class VirtualCdjProbe {
     this.reserve(device.id);
     if (!this.enabled) return;
     this.devices.set(device.id, {...device, seenAt: Date.parse(device.lastSeen) || Date.now()});
-    this.checkPlayerLimits();
-    if (!this.enabled) return;
-    if (!this.timer && !this.deviceId) {
+    this.observePlayers();
+  }
+
+  observePlayers() {
+    if (this.checkPlayers() && !this.timer && !this.deviceId) {
       this.reason = '正在检查播放器编号';
       this.timer = setTimeout(() => this.claim(), OBSERVATION_MS);
     }
@@ -208,13 +217,13 @@ class VirtualCdjProbe {
       if (!this.devices.has(device.id)) this.observeDevice(device);
     }
     if (!this.enabled) return;
-    if (!this.devices.size) {
+    const players = this.checkPlayers();
+    if (!players) {
       this.timer = null;
-      this.reason = '等待发现 DJ 设备';
+      if (this.enabled) this.reason = '等待发现播放器';
       return;
     }
-    const legacy = Array.from(this.devices.values()).some((device) => isPhysicalPlayer(device) && !isFlexiblePlayer(device.name));
-    const candidates = legacy ? [1, 2, 3, 4] : [7, 8, 9, 10, 11, 12, 13, 14, 15];
+    const candidates = players.legacy ? [1, 2, 3, 4] : [7, 8, 9, 10, 11, 12, 13, 14, 15];
     if (candidates.includes(this.preferredId)) candidates.unshift(this.preferredId);
     this.deviceId = candidates.find((id) => !this.occupied.has(id)) || null;
     if (!this.deviceId) return this.withdraw('没有空闲播放器编号，已转为只监听');
@@ -226,6 +235,7 @@ class VirtualCdjProbe {
     const step = () => {
       if (!this.enabled) return;
       if (this.startupSent === packets.length) return this.send();
+      if (!this.checkPlayers()) return;
       this.sendRaw(packets[this.startupSent], () => {
         this.startupSent += 1;
         this.timer = setTimeout(step, STARTUP_STEP_MS);
@@ -235,9 +245,7 @@ class VirtualCdjProbe {
   }
 
   send() {
-    if (!this.enabled) return;
-    this.expireDevices();
-    if (!this.devices.size) return this.withdraw('已失去所有 DJ 设备，已转为只监听');
+    if (!this.enabled || !this.checkPlayers()) return;
     const packet = makeAnnouncePacket({
       id: this.deviceId,
       name: this.deviceName,
@@ -249,6 +257,8 @@ class VirtualCdjProbe {
 
     this.sendRaw(packet, () => {
       this.sent += 1;
+      // A delayed first send must not authorize DB access after peer expiry.
+      if (!this.ready && !this.checkPlayers()) return;
       this.timer = setTimeout(() => this.send(), ANNOUNCE_INTERVAL_MS);
       if (!this.ready) {
         this.ready = true;

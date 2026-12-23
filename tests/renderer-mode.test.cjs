@@ -6,7 +6,8 @@ const vm = require('node:vm');
 
 const rendererDir = path.join(__dirname, '..', 'src', 'renderer');
 const html = fs.readFileSync(path.join(rendererDir, 'index.html'), 'utf8');
-const renderer = fs.readFileSync(path.join(rendererDir, 'renderer.js'), 'utf8');
+const renderer = Array.from(html.matchAll(/<script src="([^"]+)"/g),
+  ([, file]) => fs.readFileSync(path.join(rendererDir, file), 'utf8')).join('\n');
 const adapter = {id: 'en5:192.0.2.1', name: 'en5', address: '192.0.2.1', mac: '02:00:00:00:00:01', netmask: '255.255.255.0'};
 
 // Exercise the desktop handlers without Electron, a real adapter, or a database.
@@ -27,7 +28,14 @@ async function desktop() {
   const calls = {starts: [], modes: [], refresh: 0};
   let monitor = {running: false, decks: []};
   let push;
-  let draw;
+  const markup = ['', '', '', ''];
+  controls.deckGrid.children = markup.map((_, id) => ({
+    set outerHTML(value) { markup[id] = value; }
+  }));
+  Object.defineProperty(controls.deckGrid, 'innerHTML', {
+    set(value) { value.match(/<article[\s\S]*?<\/article>/g).forEach((part, id) => markup[id] = part); },
+    get() { return markup.join(''); }
+  });
   const prolink = {
     listInterfaces: async () => [adapter],
     getState: async () => monitor,
@@ -44,17 +52,17 @@ async function desktop() {
   const keys = {};
   const window = {
     prolink, localStorage: {getItem: () => null, setItem() {}},
-    requestAnimationFrame() {}, addEventListener(name, fn) { keys[name] = fn; }, setTimeout(fn) { draw = fn; return 1; }, alert: assert.fail
+    requestAnimationFrame() {}, addEventListener(name, fn) { keys[name] = fn; }, setTimeout() { return 1; }, alert: assert.fail
   };
   const context = vm.createContext({
-    window, document: {body: {classList: {toggle() {}}}, querySelector: (selector) => controls[selector.slice(1)]}, console: {error: assert.fail}
+    performance, window, document: {addEventListener() {}, body: {classList: {toggle() {}}}, querySelector: (selector) => controls[selector.slice(1)]}, console: {error: assert.fail}
   });
   await vm.runInContext(renderer, context);
   return {
     controls, calls, prolink,
     key(key, editing = false) { keys.keydown({key, target: {closest: () => editing}}); },
     focus: () => vm.runInContext('state.focus', context),
-    update(extra) { monitor = {...monitor, ...extra}; push(monitor); draw(); },
+    update(extra) { monitor = {...monitor, ...extra}; push(monitor); },
     snapshot: () => vm.runInContext('state.monitor', context)
   };
 }
@@ -99,6 +107,10 @@ test('full mode uses the selected adapter, honours readiness and only requests a
   assert.equal(options.virtualCdjEnabled, true);
   assert.equal(options.waveformMode, 'three-band');
   assert.equal(controls.forceRefreshButton.disabled, true);
+  update({linkStatus: {mode: 'full', ready: true, protectedSources: [2], refreshAllowed: false}});
+  assert.equal(controls.forceRefreshButton.disabled, true);
+  await controls.forceRefreshButton.emit('click');
+  assert.equal(calls.refresh, 0);
   update({linkStatus: {mode: 'full', ready: true, message: '已就绪'}});
   assert.equal(controls.forceRefreshButton.disabled, false);
   await controls.forceRefreshButton.emit('click');

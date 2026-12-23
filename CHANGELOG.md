@@ -6,6 +6,23 @@ Versioning where practical.
 
 ## [Unreleased]
 
+### Changed
+
+- Suspend reads across a shared USB or SD source during playback and loading.
+  Cancel active work and wait for stable idle reports before resuming one
+  session at a time. New track details may be delayed while protected.
+- Stop the virtual player and database on emergency reports. Skip virtual
+  player startup and keep-alives when only a mixer or software is present.
+- Draw desktop and web playheads locally at up to 60 FPS with cached waveform
+  tiles, a 20-second follow view and peak-preserving overview. Use existing
+  desktop waveform detail without raising the LAN point budget.
+
+### Fixed
+
+- Preserve a completed result across a brief gap in track identity only when
+  the same source and track return. Reset precise pitch on a real track change.
+- Keep a failing track's retry limit even when another track succeeds.
+
 ## [2.0.0-rc.1] - 2026-12-23
 
 These changes address potential sources of player load after reports of freezes.

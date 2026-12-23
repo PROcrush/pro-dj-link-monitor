@@ -40,17 +40,18 @@ async function setup(t, {options = full, read = result} = {}) {
     const bytes = makeAnnouncePacket({id, name, type: 1, ip, mac: '00:11:22:33:44:55'});
     monitor.handleMessage(50000, bytes, {address: ip, port: 50000});
   }
-  function status(id, trackId, source = 2, emergency = false) {
+  // Ordinary queue tests use a parked, cued player. Exercise real playback separately.
+  function status(id, trackId, source = 2, emergency = false, playState = 6, slot = 3) {
     const bytes = Buffer.alloc(0xcc);
     PROLINK_HEADER.copy(bytes);
     bytes[0x0a] = 0x0a;
     bytes[0x21] = id;
     bytes[0x28] = source;
-    bytes[0x29] = 3;
+    bytes[0x29] = slot;
     bytes[0x2a] = 1;
     bytes.writeUInt32BE(trackId, 0x2c);
     bytes.writeUInt16BE(12800, 0x92);
-    bytes[0x7b] = 3;
+    bytes[0x7b] = playState;
     bytes[0xba] = Number(emergency);
     monitor.handleMessage(50002, bytes, {address: '192.0.2.' + id, port: 50002});
   }
@@ -79,7 +80,7 @@ for (const options of [{}, {...full, monitorMode: 'passive', virtualCdjEnabled: 
   });
 }
 
-test('four tracks on one USB serialize after handshake and stop polling on success', async (t) => {
+test('four cued tracks on one USB serialize after handshake and stop polling on success', async (t) => {
   const {monitor, calls, sent, announce, status, advance} = await setup(t);
   announce(2);
   for (let i = 1; i <= 4; i++) status(i, i);
@@ -89,15 +90,18 @@ test('four tracks on one USB serialize after handshake and stop polling on succe
   await advance(100);
   assert.equal(monitor.getVjState().linkStatus.ready, true);
   assert.equal(sent.length, 13);
-  announce(2);
-  await advance(2200);
+  for (let i = 0; i < 20; i++) {
+    announce(2);
+    for (let id = 1; id <= 4; id++) status(id, id);
+    await advance(500);
+  }
   assert.equal(calls.length, 4);
   for (const [i, call] of calls.entries()) {
     assert.equal(call.host, '192.0.2.2');
     assert.equal(call.localAddress, full.interfaceAddress);
     assert.equal(call.posingPlayer, 2);
     assert.ok(call.cues && call.beatGrid && call.metadata && call.waveform);
-    if (i) assert.ok(call.at - calls[i - 1].at >= 500);
+    if (i) assert.ok(call.at - calls[i - 1].at >= 2000);
   }
   for (const deck of monitor.getVjState().decks) {
     assert.equal(deck.title, 'T' + deck.id);
@@ -118,7 +122,7 @@ test('shared tracks update every deck including late arrivals and only fetch mis
   await advance(6600);
   status(1, 42);
   status(2, 42);
-  await advance(400);
+  await advance(1250);
   status(3, 42);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].posingPlayer, 4);
@@ -129,7 +133,10 @@ test('shared tracks update every deck including late arrivals and only fetch mis
   }
   monitor.setWaveformMode('blue');
   monitor.setWaveformMode('rgb');
-  await advance(600);
+  for (let i = 0; i < 5; i++) {
+    for (let id = 1; id <= 3; id++) { announce(id, 'CDJ-2000NXS2'); status(id, 42); }
+    await advance(500);
+  }
   assert.equal(calls.length, 2);
   assert.equal(calls[1].waveformMode, 'rgb');
   assert.equal(calls[1].metadata || calls[1].beatGrid || calls[1].cues || calls[1].waveformFallback, false);
@@ -141,8 +148,9 @@ test('shared tracks update every deck including late arrivals and only fetch mis
     assert.equal(deck.artist, 'Artist');
     assert.equal(deck.cues.cueCount, 1);
   }
+  for (let id = 1; id <= 3; id++) status(id, 42);
   for (let i = 0; i < 20; i++) monitor.buildBridgeOptions().forceRefresh();
-  await advance(500);
+  await advance(1000);
   assert.equal(calls.length, 3);
 });
 
@@ -152,8 +160,9 @@ test('failed discovery backs off by source even on track changes and pauses unti
   announce(2);
   await advance(6600);
   status(1, 1);
-  await advance(400);
+  await advance(1250);
   for (let i = 0; i < 20; i++) {
+    announce(2);
     status(1, 2);
     status(2, 3);
     monitor.forceRefresh();
@@ -172,7 +181,11 @@ test('failed discovery backs off by source even on track changes and pauses unti
   assert.match(monitor.getVjState().linkStatus.message, /暂停/);
   available = true;
   monitor.forceRefresh();
-  await advance(1000);
+  for (let i = 0; i < 6; i++) {
+    status(1, 2);
+    status(2, 3);
+    await advance(500);
+  }
   assert.equal(calls.length, 5);
   assert.equal(monitor.getVjState().decks[1].title, 'T3');
 });
@@ -186,13 +199,17 @@ test('retunes, conflicting players and stop abort pending reads without stale up
   await advance(6600);
   status(1, 1);
   status(2, 1);
-  await advance(400);
+  await advance(1250);
   status(1, 2);
   assert.equal(calls[0].signal.aborted, false);
   status(2, 2);
   assert.equal(calls[0].signal.aborted, true);
   pending.shift()();
-  await advance(800);
+  await advance(1000);
+  status(1, 2);
+  status(2, 2);
+  announce(2);
+  await advance(1100);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].trackId, 2);
   assert.equal(monitor.getVjState().decks[0].title, '');
@@ -210,7 +227,7 @@ test('retunes, conflicting players and stop abort pending reads without stale up
   announce(2);
   await advance(6600);
   status(1, 3);
-  await advance(400);
+  await advance(1250);
   await monitor.stop();
   assert.equal(calls[2].signal.aborted, true);
   pending.shift()();
@@ -219,7 +236,7 @@ test('retunes, conflicting players and stop abort pending reads without stale up
 });
 
 test('wrong subnet, missing source and emergency mode prevent database traffic', async t => {
-  const {calls, sent, announce, status, advance} = await setup(t);
+  const {monitor, calls, sent, announce, status, advance} = await setup(t);
   announce(1, 'CDJ-3000', '192.0.3.1');
   await advance(3500);
   assert.equal(sent.length, 0);
@@ -231,9 +248,14 @@ test('wrong subnet, missing source and emergency mode prevent database traffic',
   announce(2);
   await advance(600);
   assert.equal(calls.length, 0);
+  const before = sent.length;
   status(1, 1, 2);
-  await advance(500);
-  assert.equal(calls.length, 1);
+  status(3, 3, 2);
+  await advance(3500);
+  assert.equal(calls.length, 0);
+  assert.equal(sent.length, before);
+  assert.equal(monitor.getLinkStatus().mode, 'passive');
+  assert.match(monitor.getLinkStatus().message, /紧急/);
 });
 
 test('a broken track keeps its partial data and gives the next USB track a turn after backoff', async t => {
@@ -250,14 +272,15 @@ test('a broken track keeps its partial data and gives the next USB track a turn 
   announce(2);
   status(1, 1);
   status(2, 2);
-  await advance(500);
+  await advance(1250);
   assert.equal(monitor.getVjState().decks[0].title, 'Already read');
   assert.equal(monitor.getVjState().decks[0].db.state, 'failed');
-  await advance(8500);
-  announce(2);
-  status(1, 1);
-  status(2, 2);
-  await advance(1450);
+  for (let i = 0; i < 11; i++) {
+    announce(2);
+    status(1, 1);
+    status(2, 2);
+    await advance(1000);
+  }
   assert.deepEqual(calls.map(r => r.trackId), [1, 2]);
   assert.equal(monitor.getVjState().decks[1].title, 'T2');
 });
@@ -268,7 +291,7 @@ test('a sleeping or stale player is checked again before a retry leaves the queu
   await advance(6600);
   announce(2);
   status(1, 50);
-  await advance(500);
+  await advance(1250);
   monitor.stopTimingWatchdog();
   await advance(9900);
   assert.equal(calls.length, 1);
@@ -281,17 +304,17 @@ test('a manual style returning to auto, or formats already tried, require no ext
   });
   announce(2);
   await advance(6600);
-  status(1, 1);
+  status(2, 1);
   await advance(400);
   monitor.setWaveformMode('auto');
   await advance(550);
   assert.equal(calls.length, 1);
-  status(1, 2);
+  status(2, 2);
   await advance(400);
   monitor.setWaveformMode('blue');
   await advance(600);
   assert.equal(calls.length, 2);
-  assert.equal(monitor.getVjState().decks[0].title, 'T2');
+  assert.equal(monitor.getVjState().decks[1].title, 'T2');
 });
 
 test('a hung source does not block another IP or allow overlap on the same IP', async t => {
@@ -305,7 +328,7 @@ test('a hung source does not block another IP or allow overlap on the same IP', 
   status(2, 11, 2);
   status(3, 12, 3);
   await advance(1500);
-  assert.deepEqual(calls.map(call => call.targetPlayer), [2, 3]);
+  assert.deepEqual(calls.map(call => call.targetPlayer), [3, 2]);
 });
 
 test('manual passive switch aborts a hung read while keeping listeners, diagnostics and outputs alive', async t => {
@@ -314,7 +337,7 @@ test('manual passive switch aborts a hung read while keeping listeners, diagnost
   await advance(6600);
   status(1, 123);
   status(2, 124);
-  await advance(400);
+  await advance(1250);
   const before = monitor.getVjState().linkHealth;
   assert.deepEqual([before.active, before.queued, before.received, before.reads], [1, 1, 3, 1]);
   let finish;
@@ -437,7 +460,7 @@ test('a Cue timeout preserves loaded data for late arrivals and only retries the
   announce(2);
   await advance(6600);
   status(1, 4);
-  await advance(400);
+  await advance(1250);
   status(2, 4);
   const partial = monitor.getVjState();
   assert.equal(partial.linkHealth.failures, 1);
@@ -464,7 +487,7 @@ test('a Cue timeout preserves loaded data for late arrivals and only retries the
 
 // Accelerated soak test. Four decks each get a different song from player 2
 // every 30 seconds, with five unchanged status broadcasts per second in between.
-for (const scenario of ['passive', 'full', 'unavailable']) {
+for (const scenario of ['passive', 'full', 'playing', 'unavailable']) {
   test('30 simulated minutes on shared USB / ' + scenario, async t => {
     let active = 0;
     let peak = 0;
@@ -481,18 +504,182 @@ for (const scenario of ['passive', 'full', 'unavailable']) {
     for (let step = 0; step < 1800 * 5; step++) {
       for (let id = 1; id <= 4; id++) {
         if (step % 7 === 0) announce(id);
-        status(id, 4 * Math.floor(step / 150) + id);
+        status(id, 4 * Math.floor(step / 150) + id, 2, false, ['playing', 'passive'].includes(scenario) ? 3 : 6);
       }
       await advance(200);
     }
     const health = monitor.getVjState().linkHealth;
     assert.equal(health.received, 41144);
     assert.ok(health.events.length <= 24);
-    assert.equal(peak, scenario === 'passive' ? 0 : 1);
-    assert.equal(calls.length, {passive: 0, full: 240, unavailable: 3}[scenario]);
+    assert.equal(peak, ['playing', 'passive'].includes(scenario) ? 0 : 1);
+    assert.equal(calls.length, {passive: 0, playing: 0, full: 240, unavailable: 3}[scenario]);
     assert.equal(health.active, 0);
     if (scenario === 'passive') assert.equal(sent.length, 0);
     if (scenario === 'full') assert.equal(health.successes, 240);
     if (scenario === 'unavailable') assert.equal(health.paused, true);
   });
 }
+
+test('shared USB playback blocks the entire host including the owner, refresh and style changes', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  announce(3);
+  await advance(6600);
+  for (let i = 0; i < 24; i++) {
+    announce(2);
+    announce(3);
+    status(1, 111, 2, false, 3);
+    status(2, 200 + i, 2, false, 6);
+    status(4, i % 2 ? 0 : 444, 2, false, 2);
+    monitor.forceRefresh();
+    monitor.setWaveformMode(i % 2 ? 'blue' : 'rgb');
+    await advance(500);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  assert.match(monitor.getLinkStatus().message, /共享/);
+  status(3, 333, 3);
+  await advance(2000);
+  assert.deepEqual(calls.map(c => c.targetPlayer), [3]);
+});
+
+test('SD playback interrupts same-source work and discards late completion until sustained idle', async t => {
+  let finish;
+  const {monitor, calls, announce, status, advance} = await setup(t, {
+    read: opts => calls.length === 1 ? new Promise(resolve => { finish = () => resolve(result(opts)); }) : result(opts)
+  });
+  announce(2);
+  await advance(6600);
+  announce(2);
+  status(2, 10, 2, false, 6, 2);
+  await advance(500);
+  assert.equal(calls.length, 1);
+  status(1, 11, 2, false, 4, 2);
+  assert.equal(calls[0].signal.aborted, true);
+  finish();
+  await advance(4000);
+  assert.equal(monitor.getVjState().decks[1].title, '');
+  assert.equal(monitor.forceRefresh().refreshed, 0);
+  for (let i = 0; i < 20; i++) {
+    announce(2);
+    status(1, 11, 2, false, i === 4 ? 3 : 6, 2);
+    status(2, 10, 2, false, 6, 2);
+    await advance(500);
+    if (i <= 10) assert.equal(calls.length, 1);
+  }
+  assert.equal(calls.length, 3);
+  assert.ok(calls[2].at - calls[1].at >= 2000);
+  const ready = monitor.getVjState().decks;
+  assert.equal(ready[0].title, 'T11');
+  assert.equal(ready[1].title, 'T10');
+  status(1, 11, 2, false, 3, 2);
+  status(2, 10, 2, false, 3, 2);
+  monitor.setWaveformMode('blue');
+  monitor.forceRefresh();
+  await advance(3000);
+  assert.equal(calls.length, 3);
+  assert.equal(monitor.getVjState().decks[1].waveform.style, 'three-band');
+  assert.equal(monitor.getVjState().linkHealth.active, 0);
+});
+
+test('same-IP aliases share the hold and cannot be refreshed independently', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  announce(3, 'CDJ-3000', '192.0.2.2');
+  await advance(6600);
+  status(1, 111, 2, false, 3);
+  status(3, 333, 3);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2, 3]);
+  assert.equal(monitor.getLinkStatus().refreshAllowed, false);
+  assert.equal(monitor.forceRefresh().refreshed, 0);
+  await advance(2500);
+  assert.equal(calls.length, 0);
+  assert.equal(monitor.getVjState().decks[2].readDeferred, true);
+});
+
+test('brief loading gaps hide the previous song and restore only an exact cached match during playback', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(1, 31);
+  await advance(1250);
+  status(1, 31, 2, false, 3);
+  const deck = () => monitor.getVjState().decks[0];
+  assert.equal(deck().title, 'T31');
+  for (let i = 0; i < 10; i++) {
+    announce(2);
+    status(1, 0, 2, false, 2);
+    assert.equal(deck().waveform, null);
+    await advance(200);
+    status(1, 31, 2, false, 3);
+    await advance(800);
+    assert.equal(deck().waveform.style, 'three-band');
+    assert.equal(deck().title, 'T31');
+  }
+  status(1, 0, 2, false, 2);
+  status(1, 32, 2, false, 3);
+  assert.equal(deck().waveform, null);
+  assert.equal(deck().title, '');
+  assert.equal(calls.length, 1);
+});
+
+test('separate player status gaps cannot combine to release a hold', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(1, 41, 2, false, 3);
+  status(2, 42);
+  for (let i = 0; i < 16; i++) {
+    announce(2);
+    const id = i % 2 + 1;
+    status(id, 40 + id);
+    await advance(1000);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+});
+
+test('adding a borrower extends local timers to shared settle and cooldown deadlines', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 12);
+  await advance(300);
+  status(1, 12);
+  await advance(1150);
+  assert.equal(calls.length, 0);
+  status(2, 12);
+  status(1, 12);
+  await advance(100);
+  assert.equal(calls.length, 1);
+  announce(2);
+  status(1, 0, 0, false, 0, 0);
+  await advance(400);
+  status(1, 12);
+  monitor.forceRefresh();
+  await advance(600);
+  status(2, 12);
+  status(1, 12);
+  await advance(600);
+  assert.equal(calls.length, 1);
+  status(2, 12);
+  status(1, 12);
+  await advance(500);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].at - calls[0].at >= 2000);
+});
+
+test('successful songs on the same USB cannot reset another track’s failure limit', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t, {read: opts => opts.trackId === 1 ? null : result(opts)});
+  announce(2);
+  await advance(6600);
+  for (let i = 0; i < 100; i++) {
+    announce(2);
+    status(1, 1);
+    status(2, 10 + Math.floor(i / 8));
+    await advance(1000);
+  }
+  assert.equal(calls.filter(call => call.trackId === 1).length, 3);
+  assert.ok(calls.filter(call => call.trackId !== 1).length > 3);
+  assert.equal(monitor.getVjState().linkHealth.paused, true);
+});

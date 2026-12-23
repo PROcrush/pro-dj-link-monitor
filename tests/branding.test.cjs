@@ -11,7 +11,10 @@ test('repository and package metadata credit PROcrush', () => {
   const readme = fs.readFileSync(path.join(projectRoot, 'README.md'), 'utf8');
   const readmeZh = fs.readFileSync(path.join(projectRoot, 'README.zh-CN.md'), 'utf8');
 
-  assert.equal(pkg.version, '2.0.0-rc.1');
+  const lock = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package-lock.json'), 'utf8'));
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/);
+  assert.equal(pkg.version, lock.version);
+  assert.equal(pkg.version, lock.packages[''].version);
   assert.match(pkg.author, /PROcrush/);
   assert.match(pkg.description, /created by PROcrush/);
   assert.match(pkg.build.copyright, /PROcrush/);

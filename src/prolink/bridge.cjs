@@ -1129,7 +1129,8 @@ class BridgeService {
       }
 
       const monitor = this.lastMonitorState;
-      if (!monitor?.running || monitor.linkStatus?.mode !== 'full' || monitor.linkStatus.ready !== true) {
+      if (!monitor?.running || monitor.linkStatus?.mode !== 'full' || monitor.linkStatus.ready !== true ||
+          monitor.linkStatus.refreshAllowed === false) {
         response.writeHead(409, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store'
@@ -1205,7 +1206,11 @@ class BridgeService {
 let remoteMonitorHtml;
 function createRemoteMonitorHtml() {
   // Keep the public route a single, self-contained document, including in app.asar.
-  remoteMonitorHtml ??= fs.readFileSync(path.join(__dirname, 'webMonitor.html'), 'utf8');
+  if (!remoteMonitorHtml) {
+    const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
+    const modules = ['displayClock.js', 'waveformPainter.js', 'displayFrames.js'].map(read).join('\n');
+    remoteMonitorHtml = read('webMonitor.html').replace('/* LINK_DISPLAY_MODULES */', () => modules);
+  }
   return remoteMonitorHtml;
 }
 

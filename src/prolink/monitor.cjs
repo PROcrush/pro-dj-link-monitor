@@ -9,6 +9,7 @@ const {TCNET_PORTS, parseTcnetPacket, makeOptInPacket, makeRequestPacket} = requ
 const {VirtualCdjProbe, isFlexiblePlayer} = require('./virtualCdj.cjs');
 const {LinkHealth} = require('./linkHealth.cjs');
 const {TrackQueue} = require('./trackQueue.cjs');
+const {SharedMedia} = require('./sharedMedia.cjs');
 const {requestTrackData} = require('./dbserver.cjs');
 const {computeDeckTiming} = require('./timing.cjs');
 
@@ -18,6 +19,7 @@ const MAX_TCNET_CAPTURE = 800;
 const STATE_EMIT_INTERVAL_MS = 250;
 const TIMING_WATCHDOG_INTERVAL_MS = 250;
 const WATCHDOG_STATE_EMIT_INTERVAL_MS = 1000;
+const DESKTOP_WAVEFORM_POINT_LIMIT = 6000;
 const LIVE_WAVEFORM_POINT_LIMIT = 2200;
 const HEAVY_STATE_RESEND_INTERVAL_MS = 2000;
 const DB_REQUEST_TIMEOUT_MS = 6500;
@@ -68,10 +70,12 @@ class ProLinkMonitor extends EventEmitter {
     this.requestedTcnetKeys = new Set();
     this.dbRequests = new Map();
     this.linkHealth = new LinkHealth();
+    this.sharedMedia = new SharedMedia();
     this.trackQueue = new TrackQueue(
       readTrack,
       (...args) => this.handleTrackRead(...args),
-      (id, key) => this.isCurrentDbTrackData(this.statuses.get(id), key)
+      (id, key) => this.isCurrentDbTrackData(this.statuses.get(id), key),
+      (id) => !this.protectedSources().includes(id)
     );
     this.linkWarning = '';
     this.heavyRevision = 0;
@@ -115,6 +119,7 @@ class ProLinkMonitor extends EventEmitter {
     this.startedAt = new Date().toISOString();
     this.packetCounters = emptyCounters();
     this.linkHealth.reset();
+    this.sharedMedia = new SharedMedia();
     this.devices.clear();
     this.statuses.clear();
     this.mediaSlots.clear();
@@ -395,6 +400,9 @@ class ProLinkMonitor extends EventEmitter {
     this.options.monitorMode = 'passive';
     this.options.virtualCdjEnabled = false;
     this.trackQueue.clear();
+    for (const [id, request] of this.dbRequests) {
+      if (request.state === 'pending') this.dbRequests.delete(id);
+    }
     this.linkWarning = reason;
     this.linkHealth.event(reason ? 'warn' : 'info', reason || '已切回被动监听，停止主动读取');
     this.emitState();
@@ -408,7 +416,24 @@ class ProLinkMonitor extends EventEmitter {
     }
     let message = probe.reason || `完整监看 · 虚拟碟机 ${probe.deviceId} 号`;
     if (this.trackQueue.paused) message = '部分曲库连续无响应，已暂停读取。请在 30 秒后手动刷新。';
-    return {mode: 'full', ready: probe.ready, message};
+    const protectedSources = this.protectedSources();
+    if (protectedSources.length) message = protectedSources.join('、') + ' 号共享介质保护中 · 已暂停该来源的曲库读取';
+    const refreshAllowed = !protectedSources.length || [...this.trackQueue.tracks.values()]
+      .some(track => !protectedSources.includes(track.options.targetPlayer));
+    return {mode: 'full', ready: probe.ready, message, protectedSources, refreshAllowed};
+  }
+
+  protectedSources() {
+    const ids = new Set([...this.sharedMedia.held.keys(), ...this.sharedMedia.borrowers.values()]);
+    return this.withSourceAliases([...ids].filter(id => this.sharedMedia.blocked(id, this.statuses)));
+  }
+
+  withSourceAliases(ids) {
+    // Two player numbers can point at one physical database endpoint.
+    const hosts = new Set(ids.map(id => this.devices.get(id)?.ip).filter(Boolean));
+    const result = new Set(ids);
+    for (const [id, device] of this.devices) if (hosts.has(device.ip)) result.add(id);
+    return [...result].sort((a, b) => a - b);
   }
 
   async exportJson(filePath) {
@@ -475,7 +500,7 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   getVjState(options = {}) {
-    const waveformPointLimit = normalizeLimit(options.waveformPointLimit, LIVE_WAVEFORM_POINT_LIMIT);
+    const waveformPointLimit = normalizeLimit(options.waveformPointLimit, DESKTOP_WAVEFORM_POINT_LIMIT);
     const includeHeavy = options.includeHeavy !== false;
     return {
       profile: 'vj',
@@ -530,6 +555,7 @@ class ProLinkMonitor extends EventEmitter {
       const cues = includeHeavy ? Array.from(this.cues.values()) : [];
       const beatGrids = Array.from(this.beatGrids.values());
       const waveforms = includeHeavy ? this.getWaveformsForState(waveformPointLimit) : [];
+      const protectedSources = this.options.monitorMode === 'full' ? this.protectedSources() : [];
       const dbRequests = Array.from(this.dbRequests.values());
       const waveformsByDeck = buildWaveformGroups(waveforms);
       const metadataByDeck = new Map(metadata.map((item) => [Number(item.layerId || item.deviceId), item]));
@@ -608,6 +634,7 @@ class ProLinkMonitor extends EventEmitter {
             timingSourceAgeMs: timing.sourceAgeMs,
             timingStale: timing.stale,
             timingValid: timing.elapsedMs !== null,
+            readDeferred: protectedSources.includes(status.trackDeviceId),
             db: dbRequest
           };
           if (includeHeavy) {
@@ -748,6 +775,14 @@ class ProLinkMonitor extends EventEmitter {
     const previousTrackKey = trackReferenceKey(previous);
     const nextTrackKey = trackReferenceKey(status);
     const trackChanged = previousTrackKey !== nextTrackKey;
+    if (this.options.monitorMode === 'full') {
+      const source = this.devices.get(previous.trackDeviceId);
+      const key = dbTrackDataKey(previous, source?.ip);
+      if (key && status.playState !== 0 && (!nextTrackKey || (status.playState === 2 && !trackChanged))) {
+        this.trackQueue.remember(status.deviceId, key);
+      }
+      if (status.playState === 0) this.trackQueue.forget(status.deviceId);
+    }
     const base = trackChanged ? clearStatusTrackFields(previous) : previous;
     if (trackChanged) {
       this.timingValidity.delete(status.deviceId);
@@ -763,6 +798,17 @@ class ProLinkMonitor extends EventEmitter {
       source: packet.source
     });
     const next = this.statuses.get(status.deviceId);
+    if (this.options.monitorMode === 'full') {
+      const before = new Set(this.sharedMedia.held.keys());
+      this.sharedMedia.observe(next, this.statuses);
+      for (const id of this.sharedMedia.held.keys()) {
+        if (!before.has(id)) this.linkHealth.event('warn', id + ' 号共享介质忙，暂停该来源所有曲库读取');
+      }
+      for (const id of before) {
+        if (!this.sharedMedia.held.has(id)) this.linkHealth.event('info', id + ' 号共享介质保护结束');
+      }
+      if (next.isEmergencyMode) this.goPassive('播放器进入紧急模式，已停止虚拟播放器和全部曲库读取');
+    }
     this.publishCanonicalStatus(next);
     this.scheduleDbTrackData();
   }
@@ -887,7 +933,7 @@ class ProLinkMonitor extends EventEmitter {
     const wanted = new Map();
     const now = Date.now();
     for (const status of this.statuses.values()) {
-      if (!trackReferenceKey(status)) continue;
+      if (!trackReferenceKey(status) || status.playState === 2) continue;
       const targetPlayer = status.trackDeviceId;
       const source = this.devices.get(targetPlayer);
       if (!this.canReadSource(status, source, now)) continue;
@@ -912,6 +958,17 @@ class ProLinkMonitor extends EventEmitter {
         });
       }
       wanted.get(key).decks.push(status.deviceId);
+    }
+    const shared = new Set(this.withSourceAliases([...this.sharedMedia.borrowers.values()]));
+    const blocked = new Set(this.protectedSources());
+    for (const entry of wanted.values()) {
+      entry.shared = shared.has(entry.options.targetPlayer);
+      entry.blocked = blocked.has(entry.options.targetPlayer);
+      if (entry.blocked) {
+        for (const id of entry.decks) {
+          if (this.dbRequests.get(id)?.state === 'pending') this.dbRequests.delete(id);
+        }
+      }
     }
     return this.trackQueue.sync(wanted, this.options.waveformMode, refresh);
   }
@@ -1140,6 +1197,8 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   upsertMedia(media, packet) {
+    // An identically numbered track can refer to a different USB drive.
+    this.trackQueue.forget();
     this.mediaSlots.set(`${media.deviceId}:${media.slot}`, {
       ...media,
       lastSeen: packet.timestamp,
@@ -1493,13 +1552,13 @@ class ProLinkMonitor extends EventEmitter {
       const includeHeavy =
         this.heavyRevision !== this.lastEmittedHeavyRevision ||
         now - this.lastHeavyStateEmittedAt >= HEAVY_STATE_RESEND_INTERVAL_MS;
-      const state = this.getVjState({waveformPointLimit: LIVE_WAVEFORM_POINT_LIMIT, includeHeavy});
+      const state = this.getVjState({includeHeavy});
       if (includeHeavy) {
         this.lastEmittedHeavyRevision = this.heavyRevision;
         this.lastHeavyStateEmittedAt = now;
       }
       this.emit('state', state);
-      this.bridge.broadcastState(state);
+      this.bridge.broadcastState(includeHeavy ? limitBridgeWaveforms(state) : state);
     }
 }
 
@@ -1666,6 +1725,8 @@ function clearStatusTrackFields(status) {
     'waveformTrackLengthMs',
     'positionMs',
     'positionLastSeen',
+    'precisePitchPercent',
+    'effectiveBpm',
     'lastCanonicalElapsedMs',
     'lastCanonicalSeen',
     'lastBeatPacket',
@@ -1744,6 +1805,19 @@ function statusNameZh(value) {
     Stopped: '停止'
   };
   return map[value] || value || '-';
+}
+
+// Desktop uses detail already in memory. Preserve the smaller LAN payload,
+// including the shared points array of the selected waveform.
+function limitBridgeWaveforms(state) {
+  const decks = state.decks.map(deck => {
+    if (!deck.waveforms?.some(w => w.points?.length > LIVE_WAVEFORM_POINT_LIMIT)) return deck;
+    const selected = deck.waveforms.findIndex(w => w.points === deck.waveform?.points);
+    const waveforms = deck.waveforms.map(w => cloneWaveformForState(w, LIVE_WAVEFORM_POINT_LIMIT));
+    const waveform = selected < 0 ? deck.waveform : {...waveforms[selected], playheadRatio: deck.waveform.playheadRatio};
+    return {...deck, waveform, waveforms};
+  });
+  return {...state, decks};
 }
 
 function cloneWaveformForState(waveform, pointLimit) {

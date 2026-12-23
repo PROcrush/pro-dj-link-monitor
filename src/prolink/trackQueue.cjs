@@ -1,17 +1,22 @@
 // One serial reader per physical source, even if several decks play from its USB.
 const SETTLE_MS = 350;
 const SOURCE_GAP_MS = 500;
+const SHARED_SETTLE_MS = 1200;
+const SHARED_GAP_MS = 2000;
+const LOAD_GAP_MS = 2000;
 const REFRESH_GAP_MS = 3000;
 const RETRY_MS = 10000;
 const MAX_FAILURES = 3;
 
 class TrackQueue {
-  constructor(read, notify, isCurrent) {
+  constructor(read, notify, isCurrent, canDispatch = () => true) {
+    this.canDispatch = canDispatch;
     this.isCurrent = isCurrent;
     this.read = read;
     this.notify = notify;
     this.sources = new Map();
     this.tracks = new Map();
+    this.recent = new Map();
   }
 
   clear() {
@@ -21,12 +26,28 @@ class TrackQueue {
     }
     this.sources.clear();
     this.tracks.clear();
+    this.recent.clear();
   }
 
-  // Retain data only while somebody is playing that track. A new deck can
+  // Bridge brief gaps in the track ID during a load. Keep at most one
+  // completed result per deck. Never publish it until the full key matches.
+  remember(id, key) {
+    const track = this.tracks.get(key);
+    if (track?.data && track.decks.includes(id)) {
+      this.recent.set(id, {key, data: track.data, modes: new Set(track.modes), until: Date.now() + LOAD_GAP_MS});
+    }
+  }
+
+  forget(id) {
+    if (id == null) this.recent.clear();
+    else this.recent.delete(id);
+  }
+
+  // Retain data only while somebody has that track loaded. A new deck can
   // share an existing result without polling or opening a second session.
   sync(wanted, mode, refresh = false) {
     const now = Date.now();
+    for (const [id, item] of this.recent) if (now > item.until) this.recent.delete(id);
     for (const [key, track] of this.tracks) {
       if (!wanted.has(key)) {
         this.tracks.delete(key);
@@ -41,24 +62,47 @@ class TrackQueue {
         this.sources.set(host, {nextAt: 0, failures: 0, active: null, timer: null});
       }
       const source = this.sources.get(host);
+      source.blocked = Boolean(entry.blocked);
+      if (entry.shared && !source.shared) {
+        source.nextAt = Math.max(source.nextAt, now + SHARED_SETTLE_MS,
+          (source.lastFinished ?? -Infinity) + SHARED_GAP_MS);
+      }
+      source.shared = Boolean(entry.shared);
+      if (source.blocked) {
+        clearTimeout(source.timer);
+        source.timer = null;
+        source.active?.controller.abort();
+      }
+      const settle = source.shared ? SHARED_SETTLE_MS : SETTLE_MS;
       let track = this.tracks.get(key);
       if (!track) {
-        track = {key, host, decks: [], modes: new Set(), due: now + SETTLE_MS, full: true};
+        track = {key, host, decks: [], modes: new Set(), due: now + settle, full: true};
         this.tracks.set(key, track);
+      }
+      for (const id of decks) {
+        const cached = this.recent.get(id);
+        if (!cached) continue;
+        this.recent.delete(id);
+        if (cached.key === key && !track.data && !track.partial && source.active?.track !== track) {
+          track.data = cached.data;
+          track.modes = cached.modes;
+          track.full = false;
+        }
       }
       const added = decks.filter(id => !track.decks.includes(id));
       track.decks = decks;
       track.options = entry.options;
       if (track.mode !== mode) {
         track.mode = mode;
-        track.due = now + SETTLE_MS;
+        track.due = Math.max(now + settle, track.retryAt || 0);
       }
       if (added.length) {
         if (track.data) this.notify(track, 'ready', added);
         else if (track.partial) this.notify(track, 'partial', added);
       }
-      if (refresh && source.active?.track !== track && now >= (track.refreshAt || 0)) {
-        if (source.failures && now < source.nextAt) continue;
+      if (refresh && !source.blocked && source.active?.track !== track && now >= (track.refreshAt || 0)) {
+        if ((source.failures && now < source.nextAt) || now < (track.retryAt || 0)) continue;
+        if (track.failures >= MAX_FAILURES) track.failures = 0;
         if (source.failures >= MAX_FAILURES) source.failures = 0;
         track.refreshAt = now + REFRESH_GAP_MS;
         track.full = true;
@@ -72,9 +116,9 @@ class TrackQueue {
   pump(host, source) {
     if (source.active || this.sources.get(host) !== source) return;
     const tracks = [...this.tracks.values()].filter(track => track.host === host);
-    const track = tracks.filter(item => item.full || !item.modes.has(item.mode))
+    const track = tracks.filter(item => !(item.failures >= MAX_FAILURES) && (item.full || !item.modes.has(item.mode)))
       .sort((a, b) => a.due - b.due)[0];
-    if (!track || source.failures >= MAX_FAILURES) {
+    if (source.blocked || !track || source.failures >= MAX_FAILURES) {
       clearTimeout(source.timer);
       source.timer = null;
       if (!tracks.length && Date.now() >= source.nextAt && !source.failures) this.sources.delete(host);
@@ -100,6 +144,9 @@ class TrackQueue {
         this.pump(host, source);
         return;
       }
+      // Playback can start after scheduling, or the last positive idle
+      // status can expire. A fresh status will pump the queue again.
+      if (source.blocked || !this.canDispatch(track.options.targetPlayer)) return;
       this.run(source, track);
     }, Math.max(0, at - Date.now()));
   }
@@ -124,6 +171,8 @@ class TrackQueue {
       if (signal.aborted) return;
       if (!data) throw new Error('碟机曲库服务暂不可用');
       source.failures = 0;
+      track.failures = 0;
+      track.retryAt = 0;
       track.full = false;
       if (full) {
         track.modes.clear();
@@ -158,17 +207,22 @@ class TrackQueue {
       source.failures++;
       source.nextAt = Date.now() + RETRY_MS * source.failures;
       // Give another track on the same USB the next slot after backoff.
-      track.due = source.nextAt;
+      // Another song succeeding must not reset a broken track's retry budget.
+      track.failures = (track.failures || 0) + 1;
+      track.retryAt = Math.max(source.nextAt, Date.now() + RETRY_MS * track.failures);
+      track.due = track.retryAt;
       this.notify(track, 'failed', track.decks, error);
     } finally {
       source.active = null;
-      source.nextAt = Math.max(source.nextAt, Date.now() + SOURCE_GAP_MS);
+      source.lastFinished = Date.now();
+      const gap = source.shared ? SHARED_GAP_MS : SOURCE_GAP_MS;
+      source.nextAt = Math.max(source.nextAt, Date.now() + gap);
       this.pump(track.host, source);
     }
   }
 
   get paused() {
-    return [...this.tracks.values()].some(track => this.sources.get(track.host).failures >= MAX_FAILURES);
+    return [...this.tracks.values()].some(track => track.failures >= MAX_FAILURES || this.sources.get(track.host).failures >= MAX_FAILURES);
   }
 }
 
