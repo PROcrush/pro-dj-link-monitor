@@ -34,3 +34,10 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Build and test the WASAPI helper in Release mode
+        if: runner.os == 'Windows' && matrix.node-version == '24'
+        shell: cmd
+        run: |
+          call src\windows-audio-helper\build.cmd x64 || exit /b 1
+          call npm run test:win-helper

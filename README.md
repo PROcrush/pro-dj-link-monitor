@@ -78,11 +78,11 @@ Passive listening applies to PRO DJ LINK. Web, WebSocket, OSC, Arena and LTC
 outputs have separate settings. Timing stays unavailable when no valid source
 exists. The monitor never substitutes `00:00:00:00` for missing time.
 
-### Shared media protection in the RC3 source
+### Shared media protection in RC4
 
 The download links above still point to RC1. The following changes apply to
-2.0.0-rc.3. If playback stutters, stop monitoring and isolate the monitoring
-computer from the DJ network. Leave the player and mixer links in place.
+2.0.0-rc.4. If playback stutters, stop monitoring and export diagnostics.
+Disconnect the computer only if it is dedicated to monitoring. Keep the player and mixer links in place.
 Investigate outside a live performance.
 
 - When a deck uses another player's USB or SD media over LINK, playback,
@@ -90,12 +90,19 @@ Investigate outside a live performance.
   database reads for the entire source. In-flight reads are cancelled. Refresh,
   retries and waveform style changes respect the same hold. Other sources
   remain independent.
+- Protect an identified source even during an incomplete LINK load. A single
+  empty report cannot confirm a departure. Moving positions and out-of-order
+  playback reports can veto an idle status. Every connection and subsequent
+  DB command rechecks permission, including after a status gap.
 - Previously loaded data stays visible for the same track. Titles, waveforms,
   beat grids and cues for new tracks can be delayed. After a hold, allow at
   least three seconds of continuously reported idle status. Missing status alone
   cannot release a hold. Require fresh status from the USB owner and borrowers.
   Announcements and position packets alone are insufficient. Shared reads wait at least 1.2 seconds to settle, with
   at least two seconds between sessions.
+- A change in reported name, creation date or total capacity invalidates
+  cached data for that slot. Identical or missing media details can still
+  make a replacement indistinguishable until another track change.
 - Full Monitoring still sends virtual player startup and keep-alive packets.
   Use Passive Listening to avoid active player communication. Emergency mode
   stops the virtual player and all database reads and returns to passive.
@@ -182,12 +189,24 @@ Arena and LTC outputs. Recent absolute-position packets take priority.
 Beat-grid timing can provide a fallback. Paused decks hold their last valid
 anchor instead of continuing to drift.
 
-RC3 interpolates timers, progress and playheads locally, targeting 60 FPS in
+The app interpolates timers, progress and playheads locally, targeting 60 FPS in
 foreground desktop and web views. Follow mode shows about 20 seconds. Desktop
 uses up to 6,000 cached waveform points. LAN snapshots retain the 2,200-point
 limit. Display frames and view changes never poll a deck or drive OSC, LTC or
 WebSocket output. Interpolation stops on pause or stale timing. Returning to a
 hidden view resumes from the latest valid position.
+
+Automatic LTC and Arena timecode keep a tied source through a crossfade.
+A higher priority clock needs at least 150 ms of confirmation. A valid
+playing deck can take over immediately when the current clock fails.
+Beat pulses alone cannot refresh an old numbered beat. Players 5 and 6
+also signal timing loss to outputs. The desktop still shows four decks.
+Changing only Web Console or WebSocket settings keeps other outputs alive.
+Slow clients skip intermediate snapshots.
+
+The 48 kHz LTC encoders support 24, 25 and 30 fps. macOS still uses
+segments, with pitch-aware labels and corrections for seeks and loops.
+Check segment transitions and audio latency with the intended device and Arena.
 
 ### OSC fields
 
@@ -259,13 +278,16 @@ from its official repository when running the macOS driver lab.
 In **设备诊断**, click **导出诊断** to save the redacted JSON report. It includes device
 numbers and model labels, announcement age, packet and read counters, queued
 work, recent read duration and events. The JSON file also records the app
-version, export time and current monitoring mode. It omits IP and MAC
+version, export time and monitoring mode at export or stop. It omits IP and MAC
 addresses, track titles, local paths and raw exceptions.
 
 The export-only `traffic` section includes virtual player startup and keep-alive
 counts, protected source numbers, a total count of DB application commands
 and the last 64 command times, source numbers and types. One read can send
 multiple commands. Discovery, setup and teardown are excluded from that count.
+RC4 also records the initial mode, cancelled reads and source/borrower
+numbers, including departures awaiting confirmation. Stopping monitoring
+preserves the last running mode and the protected source list.
 
 During a fresh passive session the read count should stay at zero. Switching
 from full to passive cancels pending work and keeps the counters from the

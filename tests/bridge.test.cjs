@@ -434,6 +434,53 @@ test('ignores idle non-source decks while an LTC auto source is active', () => {
   assert.equal(bridge.state.timecode.ltcDemoPlaying, true);
 });
 
+test('auto LTC and Arena keep equal on-air decks stable, confirm a new master and drop invalid timing', t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const bridge = new BridgeService();
+  const sources = [], updates = [], holds = [], valid = [];
+  bridge.options = {timecodeDemoEnabled: true, arenaTimecodeEnabled: true, timecodeFps: 25};
+  bridge.oscSocket = {};
+  bridge.sendOsc = (address, value) => {
+    if (address === '/vj/arena/sourceDeck') sources.push(value);
+    if (address === '/vj/arena/timingValid') valid.push(value);
+  };
+  bridge.ltcDemo = {
+    update(timing, source) {
+      updates.push([timing.deck, source.trackKey]);
+      return {playing: true, sourceDeck: timing.deck};
+    },
+    hold(fields) { holds.push(fields.sourceDeck); return fields; }
+  };
+  function send(deck, master = false, elapsedMs = 1000) {
+    bridge.publishStatus({deviceId: deck, isOnAir: true, isPlayingFlag: true, isMaster: master},
+      {elapsedMs, trackKey: deck + ':3:1:10'});
+    t.mock.timers.tick(50);
+  }
+  for (let i = 0; i < 20; i++) send(i % 2 + 1);
+  assert.deepEqual(sources, [1]);
+  assert.deepEqual([...new Set(updates.map(entry => entry[0]))], [1]);
+  assert.equal(updates[0][1], '1:3:1:10');
+  send(2, true);
+  send(1);
+  send(2);
+  assert.deepEqual(sources, [1], 'a single priority spike must not steal the clock');
+  for (let i = 0; i < 4; i++) { send(2, true); send(1); }
+  assert.deepEqual(sources, [1, 2]);
+  assert.equal(updates.at(-1)[0], 2);
+  send(2, true, null);
+  assert.deepEqual(holds, [2]);
+  assert.equal(valid.at(-1), 0);
+  for (let i = 0; i < 10; i++) { send(1); send(2, true, null); }
+  assert.deepEqual(sources, [1, 2, 1]);
+  assert.equal(updates.at(-1)[0], 1);
+  assert.deepEqual(holds, [2]);
+  assert.equal(valid.at(-1), 1);
+  t.mock.timers.tick(1600);
+  send(2);
+  assert.deepEqual(sources, [1, 2, 1, 2]);
+  assert.equal(updates.at(-1)[0], 2);
+});
+
 test('uses explicit Output M deck source for LTC demo', () => {
   const bridge = new BridgeService();
   const calls = [];
@@ -778,6 +825,100 @@ test('binds raw WebSocket and Web Console to loopback unless trusted LAN is expl
     {service: 'web-console', port: 7072, host: '0.0.0.0'}
   ]);
   assert.equal(trustedLan.bridge.options.webConsoleLanEnabled, true);
+});
+
+test('a slow WebSocket receives one in-flight snapshot and then the latest without delaying a healthy client', () => {
+  const bridge = new BridgeService();
+  const slow = [], fast = [];
+  let release;
+  const client = {readyState: 1, send(payload, callback) {
+    slow.push(JSON.parse(payload).payload.seq);
+    release = callback;
+  }};
+  bridge.wsServer = {clients: new Set([client])};
+  bridge.webConsoleWsServer = {clients: new Set([{readyState: 1, send(payload, callback) {
+    fast.push(JSON.parse(payload).payload.seq);
+    callback?.();
+  }}])};
+  for (let seq = 0; seq < 400; seq++) bridge.broadcastState({seq, running: seq !== 399});
+  assert.equal(slow.length, 1);
+  assert.equal(fast.length, 400);
+  release();
+  assert.deepEqual(slow, [0, 399]);
+  bridge.broadcastState({seq: 400});
+  client.readyState = 3;
+  release(new Error('closed'));
+  assert.deepEqual(slow, [0, 399]);
+});
+
+test('changing or rolling back the Web Console port keeps LTC, OSC and the raw socket alive', async () => {
+  const bridge = new BridgeService();
+  const calls = [];
+  const options = {timecodeDemoEnabled: true, oscEnabled: true, webConsolePort: 7072};
+  bridge.ltcDemo = {
+    start() { calls.push('ltc start'); }, async stop() { calls.push('ltc stop'); },
+    getState() { return {enabled: true}; },
+    update() { calls.push('ltc frame'); return {playing: true, sourceDeck: 1}; }
+  };
+  bridge.startOsc = () => calls.push('osc');
+  bridge.startWebSocket = async () => calls.push('raw');
+  bridge.startWebConsole = async port => {
+    calls.push('web ' + port);
+    if (port === 7074) {
+      bridge.publishStatus({deviceId: 1, isPlayingFlag: true, positionMs: 2000});
+      throw new Error('busy');
+    }
+  };
+  await bridge.open(options);
+  await bridge.reconfigure({...options, webConsolePort: 7073});
+  await assert.rejects(bridge.reconfigure({...options, webConsolePort: 7074}), /busy/);
+  assert.equal(bridge.options.webConsolePort, 7073);
+  assert.deepEqual(calls, ['ltc start', 'raw', 'web 7072', 'osc', 'web 7073', 'web 7074', 'ltc frame', 'web 7073']);
+});
+
+test('loopback Web Console rolls back a port collision while a paused raw WebSocket catches up', {timeout: 10000}, async t => {
+  const {once} = require('node:events');
+  const {createServer} = require('node:net');
+  const {WebSocket} = require('ws');
+  const host = '127.0.0.1';
+  const bridge = new BridgeService();
+  const busy = createServer().listen(0, host);
+  const available = createServer().listen(0, host);
+  t.after(async () => {
+    busy.close();
+    if (available.listening) available.close();
+    await bridge.stop();
+  });
+  await Promise.all([once(busy, 'listening'), once(available, 'listening')]);
+  const webConsolePort = available.address().port;
+  await new Promise(resolve => available.close(resolve));
+  const options = {websocketEnabled: true, webConsolePort, webConsoleEnabled: true};
+  // Use an ephemeral raw port without changing the public default.
+  const startRaw = bridge.startWebSocket.bind(bridge);
+  bridge.startWebSocket = () => startRaw(0, host);
+  await bridge.open(options);
+  const client = new WebSocket('ws://' + host + ':' + bridge.wsServer.address().port);
+  await once(client, 'open');
+  const peer = [...bridge.wsServer.clients][0];
+  const received = [];
+  const caughtUp = new Promise(resolve => client.on('message', data => {
+    const seq = JSON.parse(data).payload.seq;
+    received.push(seq);
+    if (seq === 399) resolve();
+  }));
+  client.pause();
+  const wave = 'a'.repeat(220_000);
+  for (let seq = 0; seq < 400; seq++) bridge.broadcastState({seq, wave: seq % 8 ? '' : wave});
+  assert.ok(peer.bufferedAmount < 250_000, 'never enqueue a whole backlog behind one waveform');
+  client.resume();
+  await caughtUp;
+  assert.deepEqual(received, [0, 399]);
+  await assert.rejects(bridge.reconfigure({...options, webConsolePort: busy.address().port}), {code: 'EADDRINUSE'});
+  assert.ok(bridge.wsServer.clients.has(peer));
+  const response = await fetch('http://' + host + ':' + webConsolePort + '/state.json');
+  assert.equal((await response.json()).seq, 399);
+  client.close();
+  await once(client, 'close');
 });
 
 test('raw WebSocket rejects browser origins outside loopback', () => {

@@ -6,6 +6,35 @@ Versioning where practical.
 
 ## [Unreleased]
 
+## [2.0.0-rc.4] - 2026-12-26
+
+Local test build for shared-drive rehearsals. Physical player behavior is
+still unverified.
+
+### Fixed
+
+- Protect a shared source through unnumbered empty status packets, incomplete
+  LINK loads, moving positions, packet counter resets and isolated status
+  gaps. Check eligibility before connecting and before each DB command.
+- Drop old track data and pending reads when a slot reports different media.
+  Preserve unrelated sources and allow confirmed departures to clear.
+- Keep equal-priority Arena and LTC sources stable. Require confirmation for
+  a higher priority clock and release invalid timing, including players 5–6.
+  Standalone beat pulses no longer refresh an old track position.
+- Encode the 24 fps sync word at 48 kHz and prevent 30 fps boundary rounding
+  in both audio generators. Follow pitch, seeks and short segment lengths.
+- Cancel obsolete Arena setup work before sending a clip connection.
+  Keep other outputs running during web-only changes and bound queued
+  WebSocket state per client.
+
+### Changed
+
+- Export initial and final monitoring modes, shared-source relationships
+  and cancelled read counts. Keep the protection snapshot from stop time.
+- Update ws to 8.23.4. Run the native generator checks in Windows Release CI.
+
+## Earlier test builds (RC2 and RC3)
+
 ### Changed
 
 - Reject occupied PRO DJ LINK ports and release partially bound listeners.

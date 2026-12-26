@@ -1,3 +1,7 @@
+// CMake's Release configuration must run the same assertions as Debug.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -73,11 +77,38 @@ void TestHalfRateRepeatsFramesWithoutChangingLtcBitRate() {
   assert(DecodeTotalFrames(DecodeBits(pcm, fps, 2), fps) == 26);
 }
 
+void TestContinuousFrames(int fps, int start_ms, int speed_percent) {
+  const int samples = prodjlink::kSampleRate * 60;
+  std::vector<std::int16_t> pcm(static_cast<std::size_t>(samples * 2));
+  prodjlink::LtcGenerator generator(fps);
+  const prodjlink::LtcMapping mapping{static_cast<double>(start_ms),
+                                     speed_percent / 100.0, 731, fps};
+  // Exercise callback blocks which straddle LTC frame boundaries.
+  for (int i = 0; i < samples; i += 480) {
+    generator.Render(pcm.data() + i * 2, 480, mapping.anchor_sample + i, mapping);
+  }
+  constexpr std::array<int, 16> sync = {
+      0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1};
+  for (int i = 0; i < 60 * fps; ++i) {
+    const auto bits = DecodeBits(pcm, fps, i);
+    assert(std::equal(sync.begin(), sync.end(), bits.begin() + 64));
+    const auto expected =
+        ((static_cast<std::uint64_t>(start_ms) * fps + i * speed_percent * 10)
+         / 1000) % (86400 * fps);
+    assert(DecodeTotalFrames(bits, fps) == expected);
+  }
+}
+
 }  // namespace
 
 int main() {
   TestKnownTimecode();
   TestHalfRateRepeatsFramesWithoutChangingLtcBitRate();
+  for (const int fps : {24, 25, 30}) {
+    TestContinuousFrames(fps, 0, 100);
+    TestContinuousFrames(fps, 86399250, 106);
+    TestContinuousFrames(fps, 12345, 94);
+  }
   std::cout << "ltc_generator_test: ok\n";
   return 0;
 }

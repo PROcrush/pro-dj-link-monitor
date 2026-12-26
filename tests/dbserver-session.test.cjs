@@ -97,6 +97,32 @@ test('a selected format can use its own preview, with legacy cue fallback on uns
   assert.deepEqual(db.requests, [0, rgbDetail, rgbPreview, 0x2b04, 0x2104, 0x0100]);
 });
 
+test('a withdrawn read cannot even open a discovery socket', async t => {
+  const db = mockPlayer(t);
+  await assert.rejects(requestTrackData({...track, assertReadable() { throw new Error('withdrawn'); }}), /withdrawn/);
+  assert.equal(db.sockets.length, 0);
+});
+
+test('loss of shared-media clearance mid-session cancels the next command without a failure or retry storm', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now()});
+  let allowed = true;
+  const db = mockPlayer(t, {interrupt(id) {
+    if (id === 0x2002) allowed = false;
+    return false;
+  }});
+  const notices = [];
+  const queue = new TrackQueue(requestTrackData, (_, state) => notices.push(state), () => true, () => allowed);
+  t.after(() => queue.clear());
+  queue.sync(new Map([['song', {host: track.host, decks: [1], options: track, shared: true}]]), 'auto');
+  t.mock.timers.tick(1200);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(db.requests, [0, 0x2002]);
+  assert.equal(db.sockets.length, 2);
+  assert.deepEqual(notices, ['pending']);
+});
+
 test('an empty extended cue list ends the query without a redundant legacy read', async (t) => {
   const db = mockPlayer(t, {emptyCues: true});
   const result = await requestTrackCues(track);

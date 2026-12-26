@@ -577,6 +577,45 @@ test('does not revive a stale beat anchor when status packets repeat the same be
   assert.equal(publishedTiming.elapsedMs, null);
 });
 
+test('beat pulses do not reset the last numbered beat or keep a lost position alive', t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const monitor = new ProLinkMonitor();
+  const track = {deviceId: 1, trackId: 123, trackDeviceId: 1, trackSlot: 3, trackType: 1, isPlayingFlag: true};
+  const packet = () => ({timestamp: new Date().toISOString(), source: '192.0.2.1'});
+  let timing;
+  monitor.bridge.publishStatus = (_, current) => { timing = current; };
+  monitor.upsertStatus({...track, beat: 10, beatInMeasure: 2}, packet());
+  monitor.beatGrids.set('1', {...track, beats: Array.from({length: 40}, (_, index) => [index * 500, index % 4 + 1])});
+  for (let i = 1; i <= 24; i++) {
+    t.mock.timers.tick(500);
+    monitor.upsertBeat({deviceId: 1, packetType: 0x28, beatInMeasure: (i + 1) % 4 + 1}, packet());
+    assert.equal(timing.elapsedMs, i <= 5 ? 4500 + i * 500 : null);
+  }
+  t.mock.timers.tick(60);
+  monitor.upsertStatus({...track, beat: 34, beatInMeasure: 2}, packet());
+  assert.equal(timing.elapsedMs, 16560, 'the matching pulse can timestamp a new numbered beat');
+  t.mock.timers.tick(40);
+  monitor.upsertStatus({...track, beat: 35, beatInMeasure: 3}, packet());
+  assert.equal(timing.elapsedMs, 17000, 'never reuse an earlier pulse for a different beat');
+});
+
+test('watchdog invalidates output for players 5 and 6 even outside the four-deck display', () => {
+  const monitor = new ProLinkMonitor();
+  const now = Date.now();
+  const events = [];
+  monitor.running = true;
+  monitor.bridge.publishStatus = (status, timing) => events.push([status.deviceId, timing.elapsedMs]);
+  monitor.bridge.broadcastState = () => {};
+  for (const id of [5, 6]) {
+    const status = {deviceId: id, positionMs: 1000, positionLastSeen: now, lastSeen: new Date(now).toISOString(), isPlayingFlag: true};
+    monitor.statuses.set(id, status);
+    monitor.publishCanonicalStatus(status, now);
+  }
+  monitor.runTimingWatchdog(now + 15000);
+  monitor.runTimingWatchdog(now + 16000);
+  assert.deepEqual(events, [[5, 1000], [6, 1000], [5, null], [6, null]]);
+});
+
 test('watchdog invalidates timing when the last live packet goes stale', () => {
   const monitor = new ProLinkMonitor();
   const nowMs = Date.now();

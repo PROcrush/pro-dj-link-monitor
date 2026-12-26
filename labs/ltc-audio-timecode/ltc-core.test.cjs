@@ -28,9 +28,18 @@ test('renders decodable 25fps LTC audio', () => {
 });
 
 test('renders decodable 30fps LTC audio', () => {
-  const pcm = renderLtcPcm({startMs: 0, durationMs: 1000, fps: 30, sampleRate: 48000, channels: 1});
+  const pcm = renderLtcPcm({startMs: 0, durationMs: 2000, fps: 30, sampleRate: 48000, channels: 1});
   const bits29 = decodeGeneratedBitsFromPcm(pcm, {fps: 30, sampleRate: 48000, channels: 1, frameIndex: 29});
   assert.equal(formatTimecode(bitsToTimecode(bits29)), '00:00:00:29');
+  assert.equal(formatTimecode(bitsToTimecode(decodeGeneratedBitsFromPcm(pcm,
+    {fps: 30, channels: 1, frameIndex: 31}))), '00:00:01:01');
+});
+
+test('the lab produces the same decodable 24fps signal as the live encoder', () => {
+  const pcm = renderLtcPcm({startMs: 1000, durationMs: 200, fps: 24});
+  const bits = decodeGeneratedBitsFromPcm(pcm, {fps: 24, frameIndex: 2});
+  assert.equal(bits.slice(64).join(''), '0011111111111101');
+  assert.equal(formatTimecode(bitsToTimecode(bits)), '00:00:01:02');
 });
 
 test('writes a valid PCM wav header', () => {

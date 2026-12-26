@@ -121,6 +121,8 @@ class ProLinkMonitor extends EventEmitter {
     this.startedAt = new Date().toISOString();
     this.packetCounters = emptyCounters();
     this.linkHealth.reset();
+    this.startedMode = this.options.monitorMode;
+    this.linkAtStop = null;
     this.lastProbeCounts = null;
     this.sharedMedia = new SharedMedia(id => this.withSourceAliases([id]));
     this.devices.clear();
@@ -172,7 +174,10 @@ class ProLinkMonitor extends EventEmitter {
 
   async stop() {
     if (this.stopPromise) return this.stopPromise;
-    if (this.running) this.linkHealth.event('info', '已停止监听');
+    if (this.running) {
+      this.linkAtStop = this.getLinkStatus();
+      this.linkHealth.event('info', '已停止监听');
+    }
     this.stopRequested = true;
     this.running = false;
     this.stopping = true;
@@ -422,14 +427,26 @@ class ProLinkMonitor extends EventEmitter {
 
   linkDiagnostics() {
     const probe = this.virtualCdj?.getState() || this.lastProbeCounts;
+    const health = this.linkHealth.snapshot(this);
+    const link = this.linkAtStop || this.getLinkStatus();
+    const {borrowers, held} = this.sharedMedia;
+    const sources = new Set([...borrowers.values(), ...held.keys()]);
     return {
-      ...this.linkHealth.snapshot(this),
+      ...health,
+      mode: link.mode,
       traffic: {
+        startedMode: this.startedMode || 'passive',
         startupPackets: probe?.startupSent || 0,
         keepAlivePackets: probe?.sent || 0,
         dbCommands: this.linkHealth.dbCommands,
+        cancelledReads: Math.max(0, health.reads - health.active - health.successes - health.failures),
         recentCommands: this.linkHealth.recentCommands.map(entry => ({...entry})),
-        protectedSources: this.protectedSources()
+        protectedSources: [...(link.protectedSources || [])],
+        sharedMedia: [...sources].map(source => ({
+          source,
+          borrowers: [...borrowers].filter(([, owner]) => owner === source).map(([id]) => id),
+          pendingDepartures: [...(held.get(source)?.leaving || [])]
+        }))
       }
     };
   }
@@ -803,7 +820,10 @@ class ProLinkMonitor extends EventEmitter {
 
   upsertStatus(status, packet) {
     const previous = this.statuses.get(status.deviceId) || {};
-    if (isLateStatus(previous, status)) return;
+    if (isLateStatus(previous, status)) {
+      if (this.options.monitorMode === 'full') this.guardSharedActivity(status, true);
+      return;
+    }
     const previousTrackKey = trackReferenceKey(previous);
     const nextTrackKey = trackReferenceKey(status);
     const trackChanged = previousTrackKey !== nextTrackKey;
@@ -861,13 +881,27 @@ class ProLinkMonitor extends EventEmitter {
       precisePitchPercent: beat.pitchPercent ?? previous.precisePitchPercent,
       playStateName: previous.playStateName || 'Beat',
       lastBeatPacket: beat,
-      beatLastSeen: beat.packetType === 0x28 ? packet.timestamp : previous.beatLastSeen,
+      // A beat pulse carries the bar position, not an absolute beat number.
+      // Correlate it only when a new numbered status arrives.
+      lastBeatPulse: beat.packetType === 0x28
+        ? {at: packet.timestamp, beatInMeasure: beat.beatInMeasure} : previous.lastBeatPulse,
       lastPrecisePacket: beat.packetType === 0x0b ? beat : previous.lastPrecisePacket,
       lastSeen: packet.timestamp,
       source: packet.source
     };
     this.statuses.set(beat.deviceId, next);
+    if (this.options.monitorMode === 'full' && Number.isFinite(beat.positionMs) &&
+        Number.isFinite(previous.positionMs) && beat.positionMs !== previous.positionMs) {
+      this.guardSharedActivity(next);
+    }
     this.publishCanonicalStatus(next);
+  }
+
+  guardSharedActivity(status, late = false) {
+    const blocked = this.sharedMedia.observeActivity(status, late);
+    const reason = late ? '收到乱序忙碌状态' : '播放位置变化';
+    for (const id of blocked) this.linkHealth.event('warn', id + ' 号共享介质' + reason + '，已暂停读取');
+    if (blocked.length) this.scheduleDbTrackData();
   }
 
   publishCanonicalStatus(status, nowMs = Date.now()) {
@@ -893,7 +927,7 @@ class ProLinkMonitor extends EventEmitter {
     let timingChanged = false;
     for (const status of this.statuses.values()) {
       const deviceId = Number(status?.deviceId || 0);
-      if (!deviceId || deviceId > 4) continue;
+      if (!deviceId) continue;
       const computed = this.computeStatusTiming(status, {nowMs});
       const timing = isRecentProlinkRecord(status, nowMs) ? computed : unavailableTiming(computed);
       const valid = timing.elapsedMs !== null;
@@ -1229,13 +1263,28 @@ class ProLinkMonitor extends EventEmitter {
   }
 
   upsertMedia(media, packet) {
-    // An identically numbered track can refer to a different USB drive.
-    this.trackQueue.forget();
-    this.mediaSlots.set(`${media.deviceId}:${media.slot}`, {
+    const key = `${media.deviceId}:${media.slot}`;
+    const previous = this.mediaSlots.get(key);
+    this.mediaSlots.set(key, {
       ...media,
       lastSeen: packet.timestamp,
       source: packet.source
     });
+    // Space and library counts can change on the same drive. Only discard
+    // loaded data on a change of identity, not on every slot announcement.
+    if (!previous || ['name', 'createdDate', 'totalBytes'].every(field => previous[field] === media[field])) return;
+    this.trackQueue.forgetMedia(media.deviceId, media.slot);
+    for (const [id, status] of this.statuses) {
+      if (status.trackDeviceId !== media.deviceId || status.trackSlot !== media.slot) continue;
+      this.clearDeckTrackData(id);
+      this.dbRequests.delete(id);
+      // Preserve playback and ownership for the guard. Wait for a new
+      // track status even if the replacement has exactly the same track ID.
+      const next = {...clearStatusTrackFields(status), trackId: 0, beat: null, beatNumber: null};
+      this.statuses.set(id, next);
+      this.publishCanonicalStatus(next);
+    }
+    this.scheduleDbTrackData();
   }
 
   updateTcnet(packet) {
@@ -1762,6 +1811,7 @@ function clearStatusTrackFields(status) {
     'lastCanonicalElapsedMs',
     'lastCanonicalSeen',
     'lastBeatPacket',
+    'lastBeatPulse',
     'beatLastSeen',
     'lastPrecisePacket'
   ]) {
@@ -1778,10 +1828,12 @@ function chooseBeatLastSeen(previous = {}, next = {}, packetTimestamp) {
   if (!Number.isFinite(previousSeenMs) || !Number.isFinite(packetMs)) return packetTimestamp;
 
   const previousBeat = firstNumber(previous.beat, previous.beatNumber);
-  const ageMs = Math.max(0, packetMs - previousSeenMs);
   if (previousBeat === nextBeat) return previous.beatLastSeen;
-  if (previousBeat !== nextBeat && previous.lastBeatPacket?.packetType === 0x28 && ageMs <= 300) {
-    return previous.beatLastSeen;
+  const pulse = previous.lastBeatPulse;
+  const pulseMs = Date.parse(pulse?.at || '');
+  if (pulseMs > previousSeenMs && pulseMs <= packetMs && packetMs - pulseMs <= 300 &&
+      next.beatInMeasure >= 1 && next.beatInMeasure <= 4 && next.beatInMeasure === pulse.beatInMeasure) {
+    return pulse.at;
   }
   return packetTimestamp;
 }

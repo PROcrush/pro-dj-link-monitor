@@ -127,11 +127,14 @@ async function withTrackSession(options, readTrack) {
   if (!host || !targetPlayer || !slot || !trackId) return null;
 
   return withDeadline(options.timeoutMs, options.signal, async (signal) => {
-    const port = await readDbServerPort(host, signal, options.localAddress);
+    const port = await readDbServerPort(host, signal, options.localAddress, options.assertReadable);
     if (!port || port === 0xffff) return null;
 
+    options.assertReadable?.();
     return withSocket({host, port, signal, localAddress: options.localAddress}, async (session) => {
+      session.assertReadable = options.assertReadable;
       session.onCommand = options.onCommand;
+      session.assertReadable?.();
       session.socket.setNoDelay(true);
       await writeAll(session.socket, numberField(1, 4));
       const greeting = await readField(session);
@@ -158,8 +161,10 @@ async function queryDbServerPort(host, timeoutMs, signal, localAddress) {
   return withDeadline(timeoutMs, signal, (activeSignal) => readDbServerPort(host, activeSignal, localAddress));
 }
 
-async function readDbServerPort(host, signal, localAddress) {
+async function readDbServerPort(host, signal, localAddress, assertReadable) {
+  assertReadable?.();
   return withSocket({host, port: DB_QUERY_PORT, signal, localAddress}, async ({socket, reader}) => {
+    assertReadable?.();
     await writeAll(socket, DB_QUERY_PACKET);
     const response = await reader.readExact(2);
     return response.readUInt16BE(0);
@@ -864,6 +869,7 @@ function nextTx(session) {
 }
 
 async function sendMessage(session, tx, type, args) {
+  session.assertReadable?.();
   const tags = Buffer.alloc(12);
   args.forEach((arg, index) => {
     tags[index] = arg.argTag;

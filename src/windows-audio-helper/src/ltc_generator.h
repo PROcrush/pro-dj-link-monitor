@@ -130,16 +130,14 @@ class LtcGenerator {
     const double sample_delta =
         static_cast<double>(absolute_sample) -
         static_cast<double>(mapping.anchor_sample);
-    const double position_ms = std::max(
-        0.0, mapping.elapsed_ms +
-                 (sample_delta * 1000.0 / kSampleRate) * mapping.rate);
-    constexpr double kMillisecondsPerDay = 24.0 * 60.0 * 60.0 * 1000.0;
-    const double wrapped_position_ms =
-        std::fmod(position_ms, kMillisecondsPerDay);
+    // Stay in frame units so an exact 30 fps boundary never rounds down
+    // during a round trip through fractional milliseconds.
+    const double frame = std::max(
+        0.0, mapping.elapsed_ms * fps_ / 1000.0 +
+                 (sample_delta / samples_per_frame_) * mapping.rate);
     const auto total_frames = static_cast<std::uint64_t>(
-        std::floor(wrapped_position_ms * static_cast<double>(mapping.fps) /
-                   1000.0));
-    bits_ = MakeLtcFrameBits(total_frames, mapping.fps);
+        std::floor(std::fmod(frame, 86400.0 * fps_) + 1e-9));
+    bits_ = MakeLtcFrameBits(total_frames, fps_);
   }
 
   void ToggleTarget() {

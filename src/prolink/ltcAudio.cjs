@@ -9,6 +9,7 @@ const SYNC_WORD_BITS = [0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1];
 function renderLtcPcm({
   startMs = 0,
   durationMs = 10_000,
+  playbackRate = 1,
   fps = 25,
   sampleRate = DEFAULT_SAMPLE_RATE,
   amplitude = DEFAULT_AMPLITUDE,
@@ -21,6 +22,11 @@ function renderLtcPcm({
   const samplesPerFrame = sampleRate / fps;
   const samplesPerBit = samplesPerFrame / 80;
   if (!Number.isInteger(samplesPerBit)) throw new Error(`sampleRate ${sampleRate} is not divisible by fps*80 for ${fps}fps`);
+  // At 24 fps a bit occupies 25 samples. A transition must land on a
+  // sample, even when the exact midpoint is fractional.
+  const half = Math.floor(samplesPerBit / 2);
+  const startFrame = Math.max(0, Number(startMs || 0) * fps / 1000);
+  const rate = Number.isFinite(playbackRate) ? Math.min(4, Math.max(0.25, playbackRate)) : 1;
 
   const totalSamples = framesToRender * 80 * samplesPerBit;
   const pcm = Buffer.alloc(totalSamples * normalizedChannels * 2);
@@ -32,11 +38,12 @@ function renderLtcPcm({
   let outputOffset = 0;
 
   for (let frameIndex = 0; frameIndex < framesToRender; frameIndex += 1) {
-    const frameTime = msToTimecodeParts(Number(startMs || 0) + (frameIndex * 1000) / fps, fps);
+    // Advance in frame units. Converting each frame to ms and back can
+    // truncate a 30 fps boundary to the preceding frame.
+    const frameTime = frameToTimecodeParts(Math.floor(startFrame + frameIndex * rate + 1e-9), fps);
     const bits = makeLtcFrameBits(frameTime, fps);
     for (const bit of bits) {
       ({target, previousTarget, samplesSinceTransition} = toggleTarget(target, previousTarget));
-      const half = samplesPerBit / 2;
       for (let sample = 0; sample < samplesPerBit; sample += 1) {
         if (bit === 1 && sample === half) {
           ({target, previousTarget, samplesSinceTransition} = toggleTarget(target, previousTarget));
@@ -86,13 +93,13 @@ function makeLtcFrameBits(time, fps = 25) {
   return bits;
 }
 
-function writeWav({pcm, sampleRate = DEFAULT_SAMPLE_RATE, channels = DEFAULT_CHANNELS}) {
+function wavHeader({pcmBytes, sampleRate = DEFAULT_SAMPLE_RATE, channels = DEFAULT_CHANNELS}) {
   const normalizedChannels = normalizeChannels(channels);
   const byteRate = sampleRate * normalizedChannels * 2;
   const blockAlign = normalizedChannels * 2;
   const header = Buffer.alloc(44);
   header.write('RIFF', 0, 'ascii');
-  header.writeUInt32LE(36 + pcm.length, 4);
+  header.writeUInt32LE(36 + pcmBytes, 4);
   header.write('WAVE', 8, 'ascii');
   header.write('fmt ', 12, 'ascii');
   header.writeUInt32LE(16, 16);
@@ -103,8 +110,12 @@ function writeWav({pcm, sampleRate = DEFAULT_SAMPLE_RATE, channels = DEFAULT_CHA
   header.writeUInt16LE(blockAlign, 32);
   header.writeUInt16LE(16, 34);
   header.write('data', 36, 'ascii');
-  header.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([header, pcm]);
+  header.writeUInt32LE(pcmBytes, 40);
+  return header;
+}
+
+function writeWav({pcm, sampleRate, channels}) {
+  return Buffer.concat([wavHeader({pcmBytes: pcm.length, sampleRate, channels}), pcm]);
 }
 
 function decodeGeneratedBitsFromPcm(pcm, {fps = 25, sampleRate = DEFAULT_SAMPLE_RATE, channels = DEFAULT_CHANNELS, frameIndex = 0} = {}) {
@@ -142,6 +153,10 @@ function formatTimecode(parts) {
 function msToTimecodeParts(ms, fps = 25) {
   fps = normalizeFps(fps);
   const totalFrames = Math.max(0, Math.floor((Number(ms || 0) * fps) / 1000));
+  return frameToTimecodeParts(totalFrames, fps);
+}
+
+function frameToTimecodeParts(totalFrames, fps) {
   const frames = totalFrames % fps;
   const totalSeconds = Math.floor(totalFrames / fps);
   const seconds = totalSeconds % 60;
@@ -195,6 +210,7 @@ function clampInt(value, min, max) {
 module.exports = {
   makeLtcFrameBits,
   renderLtcPcm,
+  wavHeader,
   writeWav,
   decodeGeneratedBitsFromPcm,
   bitsToTimecode,

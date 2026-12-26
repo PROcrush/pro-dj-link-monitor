@@ -41,7 +41,7 @@ async function setup(t, {options = full, read = result} = {}) {
     monitor.handleMessage(50000, bytes, {address: ip, port: 50000});
   }
   // Ordinary queue tests use a parked, cued player. Exercise real playback separately.
-  function status(id, trackId, source = 2, emergency = false, playState = 6, slot = 3, packetNum = 0) {
+  function status(id, trackId, source = 2, emergency = false, playState = 6, slot = 3, packetNum = 0, flags = 0) {
     const bytes = Buffer.alloc(0xcc);
     PROLINK_HEADER.copy(bytes);
     bytes[0x0a] = 0x0a;
@@ -52,6 +52,7 @@ async function setup(t, {options = full, read = result} = {}) {
     bytes.writeUInt32BE(trackId, 0x2c);
     bytes.writeUInt16BE(12800, 0x92);
     bytes[0x7b] = playState;
+    bytes[0x89] = flags;
     bytes[0xba] = Number(emergency);
     bytes.writeUInt32BE(packetNum, 0xc8);
     monitor.handleMessage(50002, bytes, {address: '192.0.2.' + id, port: 50002});
@@ -529,6 +530,66 @@ for (const scenario of ['passive', 'full', 'playing', 'unavailable']) {
   });
 }
 
+test('30 simulated minutes with five decks sharing one USB, packet loss, refreshes and late departures', async t => {
+  const {monitor, calls, sent, announce, status, advance} = await setup(t);
+  for (let i = 0; i < 9000; i++) {
+    const playing = 1 + Math.floor(i / 40) % 5;
+    const counter = (0xffffff00 + i) >>> 0;
+    for (let deck = 1; deck <= 5; deck++) {
+      if (i % 7 === 0) announce(deck);
+      if (i % 100 < 10 && deck === 4) continue;
+      const active = deck === playing;
+      const onAir = active && i % 40 >= 20;
+      status(deck, Math.floor(i / 40) * 5 + deck, 2, false, active && !onAir ? 3 : 6,
+        3, deck % 2 ? 0 : counter, onAir ? 8 : 0);
+      if (i % 37 === 0 && deck !== 2) status(deck, 0, 0, false, 0, 0, deck % 2 ? 0 : (counter - 1) >>> 0);
+    }
+    if (i % 20 === 0) {
+      monitor.setWaveformMode(i % 40 === 0 ? 'blue' : 'rgb');
+      assert.equal(monitor.buildBridgeOptions().forceRefresh().refreshed, 0);
+    }
+    await advance(200);
+  }
+  assert.equal(monitor.getLinkStatus().mode, 'full');
+  assert.equal(monitor.getLinkStatus().ready, true);
+  assert.equal(calls.length, 0);
+  for (let i = 0; i < 75; i++) {
+    for (let deck = 1; deck <= 5; deck++) {
+      if (i % 7 === 0) announce(deck);
+      status(deck, deck, 2, false, 6, 3, deck % 2 ? 0 : 9000 + i);
+    }
+    await advance(200);
+  }
+  assert.equal(calls.length, 5);
+  for (let i = 1; i < calls.length; i++) assert.ok(calls[i].at - calls[i - 1].at >= 2000);
+  const packets = sent.length;
+  announce(6);
+  await advance(3000);
+  assert.equal(monitor.getLinkStatus().mode, 'passive');
+  assert.equal(sent.length, packets);
+});
+
+test('a borrower playing from a different confirmed drive releases only its former source', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  announce(3);
+  await advance(6600);
+  status(2, 22);
+  status(1, 11, 2, false, 3);
+  for (let i = 0; i < 15; i++) {
+    announce(2);
+    announce(3);
+    status(2, 22);
+    status(3, 33, 3);
+    status(1, 44, 3, false, 3);
+    monitor.upsertBeat({deviceId: 1, packetType: 0x0b, positionMs: i * 400},
+      {timestamp: new Date().toISOString(), source: '192.0.2.1'});
+    await advance(400);
+  }
+  assert.deepEqual(calls.map(call => call.targetPlayer), [2]);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [3]);
+});
+
 test('shared USB playback blocks the entire host including the owner, refresh and style changes', async t => {
   const {monitor, calls, announce, status, advance} = await setup(t);
   announce(2);
@@ -589,6 +650,48 @@ test('SD playback interrupts same-source work and discards late completion until
   assert.equal(calls.length, 3);
   assert.equal(monitor.getVjState().decks[1].waveform.style, 'three-band');
   assert.equal(monitor.getVjState().linkHealth.active, 0);
+});
+
+test('moving precise positions veto parked reports before dispatch and cancel a shared read in progress', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t, {
+    read: opts => new Promise(resolve => opts.signal.addEventListener('abort', () => resolve(result(opts))))
+  });
+  function position(deck, ms) {
+    const bytes = Buffer.alloc(0x3c);
+    PROLINK_HEADER.copy(bytes);
+    bytes[0x0a] = 0x0b;
+    bytes[0x21] = deck;
+    bytes.writeUInt32BE(300, 0x24);
+    bytes.writeUInt32BE(ms, 0x28);
+    monitor.handleMessage(50001, bytes, {address: '192.0.2.' + deck, port: 50001});
+  }
+  announce(2);
+  await advance(6600);
+  status(2, 22);
+  status(1, 11);
+  for (let i = 0; i < 20; i++) {
+    status(2, 22);
+    position(1, 1000 + i * 100);
+    if (i === 8) monitor.forceRefresh();
+    await advance(100);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  for (let i = 0; i < 7; i++) {
+    announce(2);
+    status(1, 11);
+    status(2, 22);
+    position(1, 2900);
+    await advance(500);
+    if (i < 6) assert.equal(calls.length, 0);
+  }
+  assert.equal(calls.length, 1);
+  position(2, 1000);
+  position(2, 1100);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  assert.equal(monitor.linkDiagnostics().traffic.cancelledReads, 1);
+  assert.equal(monitor.linkDiagnostics().failures, 0);
 });
 
 test('same-IP aliases share the hold and cannot be refreshed independently', async t => {
@@ -751,6 +854,164 @@ for (const counters of [[101, 100], [0, 0]]) {
   });
 }
 
+test('one unnumbered departure from Cue cannot expose an active USB owner, even after a previous hold cleared', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  for (let i = 0; i < 20; i++) {
+    announce(2);
+    status(2, 200);
+    status(1, 100, 2, false, i === 0 ? 3 : 6);
+    await advance(500);
+  }
+  assert.equal(calls.length, 2);
+  status(1, 0, 0, false, 0, 0);
+  for (let i = 0; i < 12; i++) {
+    announce(2);
+    status(2, 201, 2, false, 3);
+    if (i === 4) monitor.buildBridgeOptions().forceRefresh();
+    await advance(500);
+  }
+  assert.deepEqual(calls.slice(2).map(c => c.trackId), []);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  // Departure reports alone cannot release a busy owner.
+  for (let i = 0; i < 16; i++) {
+    announce(2);
+    status(1, 0, 0, false, 0, 0);
+    status(2, 201, 2, false, i < 8 ? 3 : 6);
+    await advance(500);
+    if (i < 14) assert.equal(calls.length, 2);
+  }
+  assert.deepEqual(calls.slice(2).map(c => c.trackId), [201]);
+});
+
+test('replacing a USB invalidates same-number tracks and pending reads only on that slot', async t => {
+  let disk = 'A';
+  let finish;
+  const {monitor, calls, announce, status, advance} = await setup(t, {read: opts => {
+    const data = result(opts);
+    data.metadata.title = disk + opts.trackId;
+    if (disk === 'B') return new Promise(resolve => { finish = () => resolve(data); });
+    return data;
+  }});
+  function media(freeBytes) {
+    monitor.upsertMedia({deviceId: 2, slot: 3, name: 'USB', createdDate: disk, totalBytes: '512', freeBytes},
+      {timestamp: new Date().toISOString(), source: '192.0.2.2'});
+  }
+  announce(2);
+  announce(3);
+  await advance(6600);
+  announce(2);
+  announce(3);
+  media('42');
+  status(2, 8);
+  status(3, 8, 3);
+  await advance(1000);
+  media('41');
+  status(2, 8);
+  await advance(500);
+  assert.equal(calls.length, 2);
+  assert.equal(monitor.getVjState().decks[1].title, 'A8');
+  disk = 'B';
+  media('42');
+  await advance(1000);
+  assert.equal(calls.length, 2, 'wait for a post-swap status before requesting track data');
+  const decks = monitor.getVjState().decks;
+  assert.notEqual(decks[1].title, 'A8');
+  assert.ok(!decks[1].beatGrid && !decks[1].cues && !decks[1].waveform);
+  assert.equal(decks[2].title, 'A8');
+  status(2, 8);
+  await advance(500);
+  assert.equal(calls.length, 3);
+  disk = 'C';
+  media('42');
+  assert.equal(calls[2].signal.aborted, true);
+  finish();
+  status(2, 8);
+  await advance(1000);
+  assert.equal(calls.length, 4);
+  assert.equal(monitor.getVjState().decks[1].title, 'C8');
+});
+
+test('an incomplete LINK load protects the identified owner before the slot or track is known', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  for (let i = 0; i < 12; i++) {
+    announce(2);
+    status(2, 55);
+    status(1, 0, 2, false, 2, 0);
+    monitor.forceRefresh();
+    await advance(300);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+});
+
+test('a reset packet counter cannot hide playback just before a shared read', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 22, 2, false, 6, 3, 200);
+  status(1, 11, 2, false, 6, 3, 200);
+  await advance(1100);
+  status(1, 99, 2, false, 3, 3, 0);
+  assert.equal(monitor.statuses.get(1).trackId, 11, 'do not overwrite a newer displayed track');
+  await advance(200);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  for (let i = 0; i < 10; i++) {
+    announce(2);
+    status(2, 22);
+    status(1, 99, 2, false, 3);
+    await advance(400);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a shared source requires sustained idle again after all parked status reports lapse', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 1);
+  status(1, 1);
+  await advance(2200);
+  assert.equal(calls.length, 1);
+  for (let step = 0; step < 7; step++) {
+    announce(2);
+    status(2, 5);
+    status(1, 5);
+    monitor.forceRefresh();
+    await advance(500);
+    if (step < 6) assert.equal(calls.length, 1);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('the first report after an isolated borrower gap cannot immediately re-enable a waiting refresh', async t => {
+  const {monitor, calls, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 20);
+  status(1, 20);
+  await advance(1400);
+  status(2, 20);
+  await advance(250);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  status(1, 20);
+  assert.equal(monitor.forceRefresh().refreshed, 0);
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, [2]);
+  for (let i = 0; i < 6; i++) {
+    await advance(500);
+    announce(2);
+    status(1, 20);
+    status(2, 20);
+  }
+  assert.deepEqual(monitor.getLinkStatus().protectedSources, []);
+  assert.equal(calls.length, 1);
+});
+
 test('a playing alias of a shared USB owner also blocks that database endpoint', async t => {
   const {monitor, calls, announce, status, advance} = await setup(t);
   announce(2);
@@ -795,6 +1056,9 @@ test('diagnostic export keeps traffic evidence across stop without leaking track
   status(1, 513237, 2, false, 3);
   await advance(250);
   const live = monitor.linkDiagnostics();
+  assert.equal(live.mode, 'full');
+  assert.equal(live.traffic.startedMode, 'full');
+  assert.deepEqual(live.traffic.sharedMedia, [{source: 2, borrowers: [1], pendingDepartures: []}]);
   assert.deepEqual(live.traffic.protectedSources, [2]);
   assert.equal(live.traffic.startupPackets + live.traffic.keepAlivePackets, sent.length);
   assert.equal(live.traffic.dbCommands, 2);
@@ -803,10 +1067,27 @@ test('diagnostic export keeps traffic evidence across stop without leaking track
   assert.doesNotMatch(JSON.stringify(live), /192\.0\.2|513237|00:11:22|invalid command/);
   assert.equal(monitor.getVjState().linkHealth.traffic, undefined);
   await monitor.stop();
+  await advance(30_000);
+  assert.equal(monitor.linkDiagnostics().mode, 'full');
+  assert.deepEqual(monitor.linkDiagnostics().traffic.sharedMedia, live.traffic.sharedMedia);
   assert.equal(monitor.linkDiagnostics().traffic.dbCommands, 2);
   assert.equal(monitor.linkDiagnostics().traffic.startupPackets, 12);
   await monitor.start({});
   const clean = monitor.linkDiagnostics().traffic;
+  assert.equal(clean.startedMode, 'passive');
+  assert.deepEqual(clean.sharedMedia, []);
   assert.equal(clean.startupPackets + clean.keepAlivePackets + clean.dbCommands, 0);
   assert.deepEqual(clean.recentCommands, []);
+});
+
+test('export after stop does not misreport a previously idle USB as protected due to time passing', async t => {
+  const {monitor, announce, status, advance} = await setup(t);
+  announce(2);
+  await advance(6600);
+  status(2, 33);
+  status(1, 33);
+  assert.deepEqual(monitor.linkDiagnostics().traffic.protectedSources, []);
+  await monitor.stop();
+  await advance(5000);
+  assert.deepEqual(monitor.linkDiagnostics().traffic.protectedSources, []);
 });

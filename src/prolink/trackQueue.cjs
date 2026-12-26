@@ -65,6 +65,15 @@ class TrackQueue {
     else this.recent.delete(id);
   }
 
+  forgetMedia(player, slot) {
+    // Keys end in player:slot:type:track. Keep the host-wide cooldown and
+    // circuit breaker, even when a new drive is inserted during a read.
+    const matches = key => key.split(':').slice(-4, -2).join(':') === player + ':' + slot;
+    for (const track of this.tracks.values()) if (matches(track.key)) this.unload(track);
+    for (const [id, item] of this.recent) if (matches(item.key)) this.recent.delete(id);
+    for (const key of this.retryHistory.keys()) if (matches(key)) this.retryHistory.delete(key);
+  }
+
   // Retain data only while somebody has that track loaded. A new deck can
   // share an existing result without polling or opening a second session.
   sync(wanted, mode, refresh = false) {
@@ -189,12 +198,19 @@ class TrackQueue {
     source.active = {track, controller};
     try {
       this.notify(track, 'pending', track.decks);
+      // A session may span several status intervals. Check again after each
+      // network await, just before the next write, even if timers ran late.
+      const assertReadable = () => {
+        if (!this.canDispatch(track.options.targetPlayer) ||
+            !track.decks.some(id => this.isCurrent(id, track.key))) controller.abort();
+        signal.throwIfAborted();
+      };
       const data = await this.read({
         ...track.options, host: track.host, waveformMode: mode, waveformFallback: full,
         waveform: !reuseWaveform && !completed?.has('waveform'),
         metadata: full && !saved?.metadata && !completed?.has('metadata'),
         cues: full && !saved?.cues && !completed?.has('cues'),
-        beatGrid: full && !saved?.beatGrid && !completed?.has('beatGrid'), artwork: false, signal
+        beatGrid: full && !saved?.beatGrid && !completed?.has('beatGrid'), artwork: false, signal, assertReadable
       });
       if (signal.aborted) return;
       if (!data) throw new Error('碟机曲库服务暂不可用');

@@ -46,7 +46,7 @@ function computeDeckTiming(status = {}, beatGrid = null, options = {}) {
 function chooseAnchor(status, beatGrid, nowMs, options = {}) {
   const absolute = makeAnchor('absolute', firstNumber(status.positionMs, status.playheadMs), status.positionLastSeen, nowMs);
   const beatGridAnchor = makeBeatGridAnchor(status, beatGrid, nowMs);
-  const raw = makeAnchor('raw', firstNumber(status.elapsedMs, status.playbackPositionMs, status.timeMs), status.lastSeen, nowMs);
+  const raw = makeAnchor('raw', firstNumber(status.elapsedMs, status.playbackPositionMs, status.timeMs), status.lastStatusSeen || status.lastSeen, nowMs);
   const hold = makeAnchor('hold', firstNumber(status.lastCanonicalElapsedMs), status.lastCanonicalSeen, nowMs);
   const moving = isMoving(status);
 
@@ -72,7 +72,7 @@ function chooseAnchor(status, beatGrid, nowMs, options = {}) {
 function makeBeatGridAnchor(status, beatGrid, nowMs) {
   const beatNumber = firstNumber(status.beat, status.beatNumber);
   const positionMs = beatNumber === null ? null : timeOfBeatGrid(beatGrid, beatNumber);
-  return makeAnchor('beat-grid', positionMs, status.beatLastSeen || status.lastSeen, nowMs);
+  return makeAnchor('beat-grid', positionMs, status.beatLastSeen || status.lastStatusSeen || status.lastSeen, nowMs);
 }
 
 function makeAnchor(type, positionMs, seenAt, nowMs) {

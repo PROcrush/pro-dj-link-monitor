@@ -5,7 +5,8 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
-const {renderLtcPcm, writeWav, formatTimecode, msToTimecodeParts} = require('./ltcAudio.cjs');
+const {randomUUID} = require('node:crypto');
+const {renderLtcPcm, wavHeader, formatTimecode, msToTimecodeParts} = require('./ltcAudio.cjs');
 const {TemporaryMacOutputRoute} = require('./macAudioRoute.cjs');
 const {WindowsWasapiLtcSink} = require('./windowsWasapiLtcSink.cjs');
 
@@ -13,6 +14,7 @@ const DEFAULT_SAMPLE_RATE = 48000;
 const DEFAULT_SEGMENT_SECONDS = 60;
 const SEGMENT_REFRESH_MARGIN_MS = 10_000;
 const MIN_RESTART_INTERVAL_MS = 1200;
+const SEEK_RESTART_INTERVAL_MS = 200;
 
 class LtcDemoOutput {
   constructor(dependencies = {}) {
@@ -20,7 +22,7 @@ class LtcDemoOutput {
     this.options = {};
     this.player = null;
     this.pendingSegment = false;
-    this.pendingArenaConfig = false;
+    this.pendingArenaConfig = null;
     this.lastRestartAt = 0;
     this.lastArenaConfigAt = 0;
     this.cleanupQueue = [];
@@ -41,8 +43,8 @@ class LtcDemoOutput {
     const generation = this.nextGeneration();
     this.cancelPlayback();
     this.pendingSegment = false;
-    this.pendingArenaConfig = false;
-    this.cleanupQueue.splice(0);
+    this.lastArenaConfigAt = -Infinity;
+    this.clearSegments();
     this.lastRestartAt = 0;
     this.options = {
       enabled: Boolean(options.enabled),
@@ -127,8 +129,6 @@ class LtcDemoOutput {
     this.state = {...this.state, enabled: false, mode: null, playing: false};
     this.cancelPlayback();
     this.pendingSegment = false;
-    this.pendingArenaConfig = false;
-    this.cleanupQueue.splice(0);
     const stopPromise = this.finishStop({generation, restoreAudio});
     this.stopPromise = stopPromise;
     try {
@@ -141,6 +141,7 @@ class LtcDemoOutput {
 
   async finishStop({generation, restoreAudio}) {
     await Promise.allSettled(Array.from(this.pendingSegmentTasks));
+    await this.clearSegments();
     if (this.isWindowsAutoRoute()) await this.windowsSink.stop();
     if (restoreAudio && !this.isWindowsAutoRoute()) await this.restoreAudioRoute(generation);
     this.windowsSinkActive = false;
@@ -176,6 +177,7 @@ class LtcDemoOutput {
       timecodeOffsetMs: this.options.timecodeOffsetMs || 0,
       wavPath: '',
       segmentStartMs: null,
+      segmentRate: null,
       segmentStartedAtMs: null,
       segmentExpiresAtMs: null,
       segmentSeconds: null,
@@ -249,10 +251,13 @@ class LtcDemoOutput {
       }
       return this.getState();
     }
-    const needsSegment = this.needsSegment(sourceKey, startMs, now);
-    if (needsSegment) {
-      const task = Promise.resolve(this.writeAndPlaySegment({sourceKey, startMs, generation})).catch((error) => {
-        if (this.isCurrentGeneration(generation)) this.state.lastError = `LTC Demo: ${error.message}`;
+    const rate = normalizePlaybackRate(source.playbackRate ?? source.rate);
+    this.segmentAnchor = {startMs, rate, at: now};
+    if (this.needsSegment(startMs, rate, now)) {
+      const task = Promise.resolve(this.writeAndPlaySegment({sourceKey, generation})).catch((error) => {
+        if (!this.isCurrentGeneration(generation)) return;
+        this.retrySegmentAt = Date.now() + MIN_RESTART_INTERVAL_MS;
+        this.state.lastError = `LTC Demo: ${error.message}`;
       });
       this.pendingSegmentTasks.add(task);
       task.finally(() => this.pendingSegmentTasks.delete(task));
@@ -260,40 +265,59 @@ class LtcDemoOutput {
     return this.getState();
   }
 
-  needsSegment(sourceKey, startMs, now) {
-    if (this.pendingSegment) return false;
-    if (now - this.lastRestartAt < MIN_RESTART_INTERVAL_MS) return false;
+  needsSegment(startMs, rate, now) {
+    if (this.pendingSegment || now < this.retrySegmentAt) return false;
     if (!this.player || this.player.killed) return true;
-    if (this.state.sourceKey && this.state.sourceKey !== sourceKey) return true;
-    if (!this.state.segmentExpiresAtMs || now > this.state.segmentExpiresAtMs - SEGMENT_REFRESH_MARGIN_MS) return true;
-    const expectedStart = Number(this.state.segmentStartMs || 0) + Math.max(0, now - Number(this.state.segmentStartedAtMs || now));
-    return Math.abs(expectedStart - startMs) > 2500;
+    const {segmentStartMs, segmentStartedAtMs, segmentRate, segmentExpiresAtMs} = this.state;
+    const margin = Math.min(SEGMENT_REFRESH_MARGIN_MS, this.options.segmentSeconds * 100);
+    if (now >= segmentExpiresAtMs - margin) return true;
+    const expected = segmentStartMs + Math.max(0, now - segmentStartedAtMs) * segmentRate;
+    const drift = Math.abs(expected - startMs);
+    if (drift >= 250) return now - this.lastRestartAt >= SEEK_RESTART_INTERVAL_MS;
+    if (now - this.lastRestartAt < MIN_RESTART_INTERVAL_MS) return false;
+    return drift > 2000 / this.options.fps || Math.abs(rate - segmentRate) >= 0.002;
   }
 
-  async writeAndPlaySegment({sourceKey, startMs, generation}) {
+  async writeAndPlaySegment({sourceKey, generation}) {
     if (!this.isCurrentGeneration(generation)) return;
     this.pendingSegment = true;
     let filePath = '';
+    let played = false;
     try {
-      const durationMs = this.options.segmentSeconds * 1000;
-      await fs.mkdir(this.options.tempDir, {recursive: true});
-      if (!this.isCurrentGeneration(generation)) return;
-      const filename = `ltc-${Date.now()}-${this.options.fps}fps.wav`;
-      filePath = path.join(this.options.tempDir, filename);
-      const pcm = renderLtcPcm({
-        startMs,
-        durationMs,
-        fps: this.options.fps,
-        sampleRate: this.options.sampleRate,
-        amplitude: this.options.amplitude,
-        channels: this.options.channels
-      });
-      if (!this.isCurrentGeneration(generation)) return;
-      await fs.writeFile(filePath, writeWav({pcm, sampleRate: this.options.sampleRate, channels: this.options.channels}));
-      if (!this.isCurrentGeneration(generation)) return;
+      const {fps, sampleRate, amplitude, channels, segmentSeconds} = this.options;
       const audioRoute = await this.ensureAudioRoute(generation);
       if (!this.isCurrentGeneration(generation)) return;
+      await fs.mkdir(this.options.tempDir, {recursive: true});
+      if (!this.isCurrentGeneration(generation)) return;
+      const anchor = this.segmentAnchor;
+      const rate = anchor.rate;
+      const renderingAt = Date.now();
+      let startMs = anchor.startMs + Math.max(0, renderingAt - anchor.at) * rate;
+      // Yield between chunks so a long render never monopolizes the LINK
+      // receive loop. Each frame has even parity, so polarity is continuous.
+      const chunks = [];
+      for (let sec = 0; sec < segmentSeconds; sec++) {
+        chunks.push(renderLtcPcm({startMs: startMs + sec * 1000 * rate, playbackRate: rate,
+          durationMs: 1000, fps, sampleRate, amplitude, channels}));
+        await new Promise(resolve => setImmediate(resolve));
+        if (!this.isCurrentGeneration(generation)) return;
+      }
+      // Remove whole LTC frames spent rendering, never part of a sync word.
+      const skipped = Math.max(0, Math.round((Date.now() - renderingAt) * fps / 1000));
+      if (skipped >= fps * segmentSeconds) return;
+      chunks.splice(0, Math.floor(skipped / fps));
+      const bytesPerFrame = sampleRate / fps * channels * 2;
+      chunks[0] = chunks[0].subarray((skipped % fps) * bytesPerFrame);
+      const frames = segmentSeconds * fps - skipped;
+      const durationMs = frames * 1000 / fps;
+      startMs += skipped * 1000 / fps * rate;
+      filePath = path.join(this.options.tempDir, `ltc-${randomUUID()}-${fps}fps.wav`);
+      await fs.writeFile(filePath, [wavHeader({pcmBytes: frames * bytesPerFrame, sampleRate, channels}), ...chunks]);
+      if (!this.isCurrentGeneration(generation)) return;
+      const latest = this.segmentAnchor;
+      if (latest !== anchor && Math.abs(latest.startMs + (Date.now() - latest.at) * latest.rate - startMs) >= 250) return;
       this.replacePlayer(filePath, generation);
+      played = true;
       this.lastRestartAt = Date.now();
       this.state = {
         ...this.state,
@@ -301,6 +325,7 @@ class LtcDemoOutput {
         audioRoute,
         wavPath: filePath,
         segmentStartMs: startMs,
+        segmentRate: rate,
         segmentStartedAtMs: this.lastRestartAt,
         segmentExpiresAtMs: this.lastRestartAt + durationMs,
         segmentSeconds: this.options.segmentSeconds,
@@ -308,11 +333,8 @@ class LtcDemoOutput {
       };
       this.queueCleanup(filePath);
     } finally {
-      if (this.isCurrentGeneration(generation)) {
-        this.pendingSegment = false;
-      } else if (filePath) {
-        fs.unlink(filePath).catch(() => {});
-      }
+      if (this.isCurrentGeneration(generation)) this.pendingSegment = false;
+      if (filePath && !played) await fs.unlink(filePath).catch(() => {});
     }
   }
 
@@ -369,16 +391,23 @@ class LtcDemoOutput {
   }
 
   configureArenaIfNeeded(now, generation = this.generation) {
-    if (!this.options.configureArena || this.pendingArenaConfig) return;
+    if (!this.isCurrentGeneration(generation) || this.stopping || !this.options.enabled ||
+        !this.options.configureArena || this.pendingArenaConfig) return;
     const targetKey = `${this.options.arenaLayer}:${this.options.arenaClip}:${this.options.arenaSmpteInput}`;
     if (this.state.arenaConfiguredTarget === targetKey && now - this.lastArenaConfigAt < 15_000) return;
     if (now - this.lastArenaConfigAt < 3000) return;
-    this.pendingArenaConfig = true;
+    const controller = new AbortController();
+    this.pendingArenaConfig = controller;
     this.lastArenaConfigAt = now;
     this.putArenaClip({
       transporttype: {value: this.options.arenaSmpteInput}
     })
-      .then(() => this.postArenaClipCommand('connect'))
+      .then(() => {
+        // The PUT can finish after hold/stop or after changing the clip.
+        // Check before the external action, not only before updating the UI.
+        if (controller.signal.aborted || !this.isCurrentGeneration(generation)) return;
+        return this.postArenaClipCommand('connect');
+      })
       .then(() => {
         if (!this.isCurrentGeneration(generation)) return;
         this.state.arenaConfigured = true;
@@ -391,7 +420,7 @@ class LtcDemoOutput {
         this.state.lastError = `Arena SMPTE: ${error.message}`;
       })
       .finally(() => {
-        if (this.isCurrentGeneration(generation)) this.pendingArenaConfig = false;
+        if (this.pendingArenaConfig === controller) this.pendingArenaConfig = null;
       });
   }
 
@@ -415,6 +444,7 @@ class LtcDemoOutput {
         port: this.options.arenaApiPort,
         path: requestPath,
         method,
+        signal: this.pendingArenaConfig?.signal,
         timeout: 1000,
         headers: payload ? {
           'Content-Type': contentType || 'text/plain',
@@ -422,6 +452,7 @@ class LtcDemoOutput {
         } : {}
       }, (response) => {
         let text = '';
+        response.on('error', reject);
         response.setEncoding('utf8');
         response.on('data', (chunk) => {
           text += chunk;
@@ -439,6 +470,10 @@ class LtcDemoOutput {
       if (payload) request.write(payload);
       request.end();
     });
+  }
+
+  clearSegments() {
+    return Promise.allSettled(this.cleanupQueue.splice(0).map(file => fs.unlink(file)));
   }
 
   queueCleanup(currentFile) {
@@ -478,7 +513,10 @@ class LtcDemoOutput {
 
   nextGeneration() {
     this.generation = (this.generation + 1) % Number.MAX_SAFE_INTEGER;
-    this.pendingArenaConfig = false;
+    this.retrySegmentAt = 0;
+    this.segmentAnchor = null;
+    this.pendingArenaConfig?.abort();
+    this.pendingArenaConfig = null;
     return this.generation;
   }
 
@@ -500,6 +538,7 @@ function emptyState() {
     playing: false,
     wavPath: '',
     segmentStartMs: null,
+    segmentRate: null,
     segmentStartedAtMs: null,
     segmentExpiresAtMs: null,
     segmentSeconds: null,

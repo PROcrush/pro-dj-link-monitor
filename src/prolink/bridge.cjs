@@ -37,6 +37,8 @@ const ARENA_PIONEER_STALE_MS = 5000;
 const ARENA_PIONEER_PEER_TTL_MS = 5000;
 const ARENA_PIONEER_BROADCAST_HOST = '255.255.255.255';
 const DEFAULT_TIMECODE_FPS = 25;
+const SOURCE_TIMEOUT_MS = 1500;
+const SOURCE_CONFIRM_MS = 150;
 const LOOPBACK_HOST = '127.0.0.1';
 const TRUSTED_LAN_BIND_HOST = '0.0.0.0';
 
@@ -45,6 +47,7 @@ class BridgeService {
     this.wsServer = null;
     this.httpServer = null;
     this.webConsoleWsServer = null;
+    this.pendingSnapshots = new WeakMap();
       this.oscSocket = null;
       this.arenaPioneerSocket = null;
       this.oscCache = new Map();
@@ -97,6 +100,10 @@ class BridgeService {
 
   async reconfigure(options = {}) {
     const previousOptions = this.options;
+    const next = this.normalizeOptions(options);
+    const webOnly = !this.closing && Object.keys(next).every(key =>
+      key.startsWith('web') || typeof next[key] === 'function' || next[key] === previousOptions[key]);
+    if (webOnly) return this.reconfigureWebListeners(previousOptions, next);
     const restoreAudio = shouldRestoreAudioForReconfigure(previousOptions, options);
     try {
       await this.stop({restoreAudio});
@@ -124,10 +131,51 @@ class BridgeService {
     }
   }
 
-  async open(options = {}) {
-    this.closing = true;
+  async reconfigureWebListeners(previous, next) {
+    const raw = previous.websocketEnabled !== next.websocketEnabled || previous.websocketPort !== next.websocketPort;
+    const web = previous.webConsoleEnabled !== next.webConsoleEnabled ||
+      previous.webConsolePort !== next.webConsolePort || previous.webConsoleHost !== next.webConsoleHost;
+    const replace = async options => {
+      await this.closeWebListeners(raw, web);
+      this.options = options;
+      if (raw && options.websocketEnabled) await this.startWebSocket(options.websocketPort, options.websocketHost);
+      if (web && options.webConsoleEnabled) await this.startWebConsole(options.webConsolePort, options.webConsoleHost);
+    };
+    try {
+      await replace(next);
+    } catch (error) {
+      try {
+        await replace(previous);
+      } catch (rollbackError) {
+        await this.closeWebListeners(raw, web);
+        error.message += ` (Web rollback failed: ${rollbackError.message})`;
+      }
+      throw error;
+    }
+    return this.getState();
+  }
+
+  closeWebListeners(raw, web) {
+    const tasks = [];
+    if (raw) {
+      terminateWebSocketClients(this.wsServer);
+      tasks.push(closeResource(this.wsServer));
+      this.wsServer = null;
+      this.state.websocket = {enabled: false, host: null, port: null, clients: 0, lastError: null};
+    }
+    if (web) {
+      terminateWebSocketClients(this.webConsoleWsServer);
+      tasks.push(closeResource(this.httpServer), closeResource(this.webConsoleWsServer));
+      this.httpServer = null;
+      this.webConsoleWsServer = null;
+      this.state.webConsole = {enabled: false, host: null, port: null, url: null, clients: 0, lastError: null};
+    }
+    return Promise.all(tasks);
+  }
+
+  normalizeOptions(options) {
     const arenaPioneerRequested = Boolean(options.arenaPioneerEnabled);
-    this.options = {
+    return {
       websocketEnabled: options.websocketEnabled !== false,
       websocketPort: Number(options.websocketPort || 7071),
       websocketHost: LOOPBACK_HOST,
@@ -167,7 +215,11 @@ class BridgeService {
       timecodeDemoSourceMode: normalizeLtcSourceMode(options.timecodeDemoSourceMode),
       timecodeDemoOutputLayer: 'M'
     };
+  }
 
+  async open(options = {}) {
+    this.closing = true;
+    this.options = this.normalizeOptions(options);
     const listeners = [];
     if (this.options.timecodeDemoEnabled) {
       this.ltcDemo.start({
@@ -221,23 +273,13 @@ class BridgeService {
     this.closing = true;
     this.outputGeneration += 1;
     const restoreAudio = options.restoreAudio !== false;
-    const wsServer = this.wsServer;
-    const httpServer = this.httpServer;
-    const webConsoleWsServer = this.webConsoleWsServer;
     const oscSocket = this.oscSocket;
     const arenaPioneerSocket = this.arenaPioneerSocket;
-    this.wsServer = null;
-    this.httpServer = null;
-    this.webConsoleWsServer = null;
     this.oscSocket = null;
     this.arenaPioneerSocket = null;
 
-    terminateWebSocketClients(wsServer);
-    terminateWebSocketClients(webConsoleWsServer);
     const closeTasks = [
-      closeResource(wsServer),
-      closeResource(httpServer),
-      closeResource(webConsoleWsServer),
+      this.closeWebListeners(true, true),
       closeResource(oscSocket),
       closeResource(arenaPioneerSocket),
       this.ltcDemo ? this.ltcDemo.stop({restoreAudio}) : Promise.resolve()
@@ -432,11 +474,12 @@ class BridgeService {
   broadcastState(state) {
     const publicState = sanitizePublicMonitorState(state);
     this.lastMonitorState = publicState;
+    if (this.wsServer) this.state.websocket.clients = this.wsServer.clients.size;
+    if (this.webConsoleWsServer) this.state.webConsole.clients = this.webConsoleWsServer.clients.size;
+    if (!this.wsServer?.clients.size && !this.webConsoleWsServer?.clients.size) return;
     const payload = JSON.stringify({type: 'state', payload: publicState});
     this.broadcastToWebSocketServer(this.wsServer, payload);
     this.broadcastToWebSocketServer(this.webConsoleWsServer, payload);
-    if (this.wsServer) this.state.websocket.clients = this.wsServer.clients.size;
-    if (this.webConsoleWsServer) this.state.webConsole.clients = this.webConsoleWsServer.clients.size;
   }
 
     publishStatus(status, canonicalTiming = null) {
@@ -468,6 +511,7 @@ class BridgeService {
       }
       const outputTiming = {
         deck,
+        trackKey: canonicalTiming?.trackKey || status.trackKey || '',
         elapsedMs: timing?.elapsedMs ?? null,
         totalMs: timing?.totalMs ?? null,
         remainingMs: timing?.remainingMs ?? null,
@@ -502,7 +546,9 @@ class BridgeService {
   }
 
     publishArenaTimecode(status, timing) {
-      if (!this.shouldPublishArenaSource(status, timing.deck)) return;
+      const decision = selectOutputSource(this.arenaSource, status, timing, true);
+      this.arenaSource = decision.source;
+      if (decision.action === 'ignore') return;
       const layer = this.options.arenaLayer;
       const clip = this.options.arenaClip;
       if (this.oscSocket) {
@@ -555,7 +601,7 @@ class BridgeService {
       }
       const ltcDemo = this.ltcDemo.update(timing, {
         deck: timing.deck,
-        trackKey: status.trackKey || '',
+        trackKey: timing.trackKey || status.trackKey || '',
         trackId: status.trackId || '',
         title: status.title || '',
         artist: status.artist || '',
@@ -581,31 +627,16 @@ class BridgeService {
       const deck = Number(timing.deck || status.deviceId || 0);
       if (!deck) return {action: 'ignore', deck: null};
       const sourceMode = normalizeLtcSourceMode(this.options.timecodeDemoSourceMode);
-      const playing = isDeckActivelyPlaying(status);
-      const now = Date.now();
-
       if (sourceMode.startsWith('deck-')) {
         const targetDeck = Number(sourceMode.slice(5));
         if (deck !== targetDeck) return {action: 'ignore', deck};
-        this.ltcDemoSource = {deck, priority: 100, lastSeen: now, sourceMode};
+        const playing = isDeckActivelyPlaying(status) && Number.isFinite(timing.elapsedMs);
         return {action: playing ? 'active' : 'hold', deck};
       }
 
-      if (!playing) {
-        if (this.ltcDemoSource?.deck === deck) {
-          this.ltcDemoSource = null;
-          return {action: 'hold', deck};
-        }
-        return {action: 'ignore', deck};
-      }
-
-      const priority = status.isMaster ? 30 : status.isOnAir ? 20 : 10;
-      const current = this.ltcDemoSource;
-      if (current && current.deck !== deck && priority < current.priority && now - current.lastSeen < 1500) {
-        return {action: 'ignore', deck};
-      }
-      this.ltcDemoSource = {deck, priority, lastSeen: now, sourceMode};
-      return {action: 'active', deck};
+      const decision = selectOutputSource(this.ltcDemoSource, status, timing, false);
+      this.ltcDemoSource = decision.source;
+      return {action: decision.action, deck};
     }
 
     sendArenaApiTempoAndBeat(timing) {
@@ -748,16 +779,6 @@ class BridgeService {
         if (payload) request.write(payload);
         request.end();
       });
-    }
-
-    shouldPublishArenaSource(status, deck) {
-      const priority = status.isMaster ? 3 : status.isOnAir ? 2 : status.isPlayingFlag ? 1 : 0;
-      if (priority <= 0) return false;
-      const now = Date.now();
-      const current = this.arenaSource;
-      if (current && current.deck !== deck && priority < current.priority && now - current.lastSeen < 1500) return false;
-      this.arenaSource = {deck, priority, lastSeen: now};
-      return true;
     }
 
     publishArenaPioneerTcnet(status, timing) {
@@ -1005,7 +1026,8 @@ class BridgeService {
       verifyClient: ({req}) => isRawWebSocketOriginAllowed(req)
     });
     this.wsServer = server;
-    server.on('connection', () => {
+    server.on('connection', (client) => {
+      client.on('error', () => client.terminate());
       this.state.websocket.clients = server.clients.size;
     });
     this.state.websocket = {enabled: true, host, port, clients: 0, lastError: null};
@@ -1022,9 +1044,10 @@ class BridgeService {
     const webConsoleWsServer = new WebSocketServer({noServer: true});
     this.webConsoleWsServer = webConsoleWsServer;
     webConsoleWsServer.on('connection', (client) => {
+      client.on('error', () => client.terminate());
       this.state.webConsole.clients = webConsoleWsServer.clients.size;
       if (this.lastMonitorState) {
-        client.send(JSON.stringify({type: 'state', payload: sanitizePublicMonitorState(this.lastMonitorState)}));
+        this.sendSnapshot(client, JSON.stringify({type: 'state', payload: sanitizePublicMonitorState(this.lastMonitorState)}));
       }
     });
     webConsoleWsServer.on('error', (error) => {
@@ -1171,9 +1194,23 @@ class BridgeService {
 
   broadcastToWebSocketServer(server, payload) {
     if (!server) return;
-    for (const client of server.clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(payload);
+    for (const client of server.clients) this.sendSnapshot(client, payload);
+  }
+
+  sendSnapshot(client, payload) {
+    if (client.readyState !== WebSocket.OPEN) return;
+    // Each client owns one in-flight write and at most the latest snapshot.
+    // Never queue a backlog of stale positions behind a large waveform.
+    if (this.pendingSnapshots.has(client)) {
+      this.pendingSnapshots.set(client, payload);
+      return;
     }
+    this.pendingSnapshots.set(client, null);
+    client.send(payload, error => {
+      const next = this.pendingSnapshots.get(client);
+      this.pendingSnapshots.delete(client);
+      if (!error && next) this.sendSnapshot(client, next);
+    });
   }
 
   startOsc(host, port) {
@@ -1325,6 +1362,43 @@ function normalizeBeatInMeasure(value) {
 
 function isDeckActivelyPlaying(status = {}) {
   return Boolean(status.isPlayingFlag) || ['Playing', 'Looping', 'Beat'].includes(status.playStateName);
+}
+
+// Choose only from live updates. Retain a tied source through a crossfade,
+// and require sustained higher priority before preempting a working clock.
+// Arena can still follow BPM when no deck has a usable position.
+function selectOutputSource(current, status, timing, allowTempo) {
+  const now = Date.now();
+  const deck = timing.deck;
+  const playing = isDeckActivelyPlaying(status);
+  const clock = playing && Number.isFinite(timing.elapsedMs);
+  const role = status.isMaster ? 3 : status.isOnAir ? 2 : playing ? 1 : 0;
+  const ignore = {action: 'ignore', source: current};
+  if (!clock && !(allowTempo && role)) {
+    if (current?.candidate?.deck === deck) current.candidate = null;
+    return current?.deck === deck ? {action: 'hold', source: null} : ignore;
+  }
+  const priority = (clock ? 10 : 0) + role;
+  const source = {deck, priority, lastSeen: now, clock};
+  if (current && now - current.lastSeen < SOURCE_TIMEOUT_MS) {
+    const candidate = current.candidate;
+    if (current.deck === deck) {
+      if (candidate?.priority > priority) source.candidate = candidate;
+    } else if (priority <= current.priority) {
+      if (candidate?.deck === deck) current.candidate = null;
+      return ignore;
+    } else if (current.clock === clock) {
+      if (!candidate || now - candidate.lastSeen >= SOURCE_TIMEOUT_MS ||
+          priority > candidate.priority || (candidate.deck === deck && priority !== candidate.priority)) {
+        current.candidate = {deck, priority, since: now, lastSeen: now};
+        return ignore;
+      }
+      if (candidate.deck !== deck) return ignore;
+      candidate.lastSeen = now;
+      if (now - candidate.since < SOURCE_CONFIRM_MS) return ignore;
+    }
+  }
+  return {action: 'active', source};
 }
 
 function playbackRateFromStatus(status = {}) {
